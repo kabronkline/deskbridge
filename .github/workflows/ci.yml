@@ -1,0 +1,70 @@
+name: Desktop CI
+
+on:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.cargo/**'
+      - '.github/workflows/ci.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/**'
+      - '.cargo/**'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify-windows:
+    name: Windows Rust Test & Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Run Rust unit & E2EE interop tests
+        shell: bash
+        run: cargo test --manifest-path desktop/Cargo.toml
+
+      - name: Check Rust binary compilation
+        shell: bash
+        run: cargo check --manifest-path desktop/Cargo.toml
+
+  verify-macos:
+    name: macOS Rust Test & Check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Run Rust unit & E2EE interop tests
+        shell: bash
+        run: cargo test --manifest-path desktop/Cargo.toml
+
+      - name: Check Rust binary compilation
+        shell: bash
+        run: cargo check --manifest-path desktop/Cargo.toml
+
+      - name: Validate macOS plists and Mac App Store packaging script
+        shell: bash
+        run: |
+          plutil -lint desktop/Info.plist desktop/mac/entitlements.mac.plist desktop/mac/entitlements.mas.plist
+          bash -n desktop/scripts/build-mas.sh

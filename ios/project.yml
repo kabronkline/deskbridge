@@ -1,0 +1,76 @@
+name: DeskBridge
+options:
+  bundleIdPrefix: com.kabronkline
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: "7T43UAX458"
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "2.2.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  DeskBridge:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DeskBridge
+        excludes:
+          - "**/*.plist"
+          - "**/*.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kabronkline.deskbridge
+        PRODUCT_NAME: DeskBridge
+        INFOPLIST_FILE: DeskBridge/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DeskBridge/DeskBridge.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        SWIFT_EMIT_LOC_STRINGS: YES
+    dependencies:
+      - target: DeskBridgeBroadcast
+        embed: true
+    scheme:
+      testTargets:
+        - DeskBridgeTests
+  DeskBridgeBroadcast:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DeskBridgeBroadcast
+        excludes:
+          - "**/*.plist"
+          - "**/*.entitlements"
+      - path: DeskBridge/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kabronkline.deskbridge.broadcast
+        PRODUCT_NAME: DeskBridgeBroadcast
+        INFOPLIST_FILE: DeskBridgeBroadcast/Info.plist
+        CODE_SIGN_ENTITLEMENTS: DeskBridgeBroadcast/DeskBridgeBroadcast.entitlements
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+  DeskBridgeTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: DeskBridgeTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kabronkline.deskbridge.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DeskBridge.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DeskBridge"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: DeskBridge

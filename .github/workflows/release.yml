@@ -1,0 +1,771 @@
+name: Build & Release DeskBridge Desktop Clients
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.2.0)'
+        required: true
+        default: 'v2.2.0'
+      publish_release:
+        description: 'Publish artifacts to GitHub Releases (set false for CI test/dry-run)'
+        type: boolean
+        required: false
+        default: true
+      publish_ms_store:
+        description: 'Submit MSIX to Microsoft Store when PARTNER_CENTER_* secrets are set'
+        type: boolean
+        required: false
+        default: true
+      publish_mac_app_store:
+        description: 'Validate & upload Universal2 .pkg to Mac App Store (App Store Connect) when MAS_* secrets are set'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Prepare draft GitHub Release for staging
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "DeskBridge $RELEASE_TAG" \
+              --notes "Release build in progress..."
+          fi
+
+  build-mac:
+    needs: prepare-release
+    runs-on: macos-latest
+    environment: release
+    outputs:
+      mac_signed: ${{ steps.mac_sign.outputs.mac_signed }}
+      mas_uploaded: ${{ steps.mac_mas.outputs.mas_uploaded }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync version in Cargo.toml and Info.plist from release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            TARGET_VERSION="$VERSION" python3 - <<'PY'
+          import os, re
+          ver = os.environ["TARGET_VERSION"]
+          cargo_path = "desktop/Cargo.toml"
+          with open(cargo_path, "r") as f:
+              text = f.read()
+          text = re.sub(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', text, count=1)
+          with open(cargo_path, "w") as f:
+              f.write(text)
+
+          plist_path = "desktop/Info.plist"
+          with open(plist_path, "r") as f:
+              plist = f.read()
+          plist = re.sub(
+              r'(<key>CFBundle(?:ShortVersionString|Version)</key>\s*<string>)[^<]+(</string>)',
+              rf'\g<1>{ver}\g<2>',
+              plist,
+          )
+          with open(plist_path, "w") as f:
+              f.write(plist)
+          print(f"Synced macOS version to {ver}")
+          PY
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      # "release-v2" is the cache release-cache.yml keeps warm on main. Tags
+      # can't read each other's caches, so without it every new tag builds cold.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: release-v2
+
+      - name: Build Pure Rust macOS release binaries (arm64 & x86_64) & run tests
+        shell: bash
+        run: bash desktop/scripts/ci-build.sh
+
+      - name: Package, sign, notarize, staple, and verify macOS DMGs & ZIPs (< 10 MB)
+        id: mac_sign
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p desktop/release
+
+          CAN_SIGN=false
+          KEYCHAIN="$RUNNER_TEMP/dmg-sign.keychain-db"
+          P12_FILE="$RUNNER_TEMP/dmg-sign.p12"
+          IDENTITY=""
+
+          if [ -n "${CSC_LINK:-}" ] && [ -n "${CSC_KEY_PASSWORD:-}" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+            KC_PASS="$(openssl rand -hex 24)"
+            EXISTING_KEYCHAINS=()
+            while IFS= read -r line; do
+              kc=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+              [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+            done < <(security list-keychains -d user)
+
+            cleanup_mac_build() {
+              if [ ${#EXISTING_KEYCHAINS[@]} -gt 0 ]; then
+                security list-keychains -d user -s "${EXISTING_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+              fi
+              security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || rm -f "$KEYCHAIN"
+              rm -f "$P12_FILE"
+              rm -rf "$RUNNER_TEMP"/stage-*
+            }
+            trap cleanup_mac_build EXIT
+
+            P12_FILE="$P12_FILE" python3 -c 'import base64,os,re; s=re.sub(r"^data:[^;]+;base64,","",os.environ["CSC_LINK"]); open(os.environ["P12_FILE"],"wb").write(base64.b64decode(s))' || \
+            node -e 'const fs=require("fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.CSC_LINK.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, ""), "base64"));' "$P12_FILE"
+
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+            security import "$P12_FILE" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" "${EXISTING_KEYCHAINS[@]}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+
+            IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+            if [ -z "$IDENTITY" ]; then
+              echo "ERROR: Developer ID Application identity not found in CI keychain"
+              exit 1
+            fi
+            CAN_SIGN=true
+            echo "Using signing identity: $IDENTITY"
+          fi
+
+          for spec in "aarch64-apple-darwin:arm64" "x86_64-apple-darwin:x64"; do
+            TRIPLE="${spec%%:*}"
+            ARCH_TAG="${spec##*:}"
+            STAGE_DIR="$RUNNER_TEMP/stage-$ARCH_TAG"
+            APP_DIR="$STAGE_DIR/DeskBridge.app"
+            rm -rf "$STAGE_DIR"
+            mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/source/desktop/src"
+
+            cp "desktop/target/$TRIPLE/release/DeskBridge" "$APP_DIR/Contents/MacOS/DeskBridge"
+            chmod +x "$APP_DIR/Contents/MacOS/DeskBridge"
+            cp desktop/Info.plist "$APP_DIR/Contents/Info.plist"
+            cp desktop/icons/icon.icns "$APP_DIR/Contents/Resources/icon.icns"
+
+            # Bundle readable Pure Rust source inside app Resources/source
+            cp desktop/Cargo.toml "$APP_DIR/Contents/Resources/source/desktop/"
+            cp -R desktop/src/. "$APP_DIR/Contents/Resources/source/desktop/src/"
+            cp SECURITY.md "$APP_DIR/Contents/Resources/source/"
+
+            if [ "$CAN_SIGN" = true ]; then
+              codesign --force --options runtime --entitlements desktop/mac/entitlements.mac.plist \
+                --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$APP_DIR"
+              codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+
+              APP_NOTARY_ZIP="$RUNNER_TEMP/app-$ARCH_TAG.zip"
+              ditto -c -k --keepParent "$APP_DIR" "$APP_NOTARY_ZIP"
+              xcrun notarytool submit "$APP_NOTARY_ZIP" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "$APP_DIR"
+              xcrun stapler validate "$APP_DIR"
+              spctl -a -vvv -t exec "$APP_DIR"
+              rm -f "$APP_NOTARY_ZIP"
+            fi
+
+            ZIP_OUT="desktop/release/DeskBridge-${VERSION}-mac-${ARCH_TAG}.zip"
+            ditto -c -k --keepParent "$APP_DIR" "$ZIP_OUT"
+
+            ln -sfn /Applications "$STAGE_DIR/Applications"
+            DMG_OUT="desktop/release/DeskBridge-${VERSION}-mac-${ARCH_TAG}.dmg"
+            hdiutil create -volname "DeskBridge" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_OUT"
+
+            if [ "$CAN_SIGN" = true ]; then
+              codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$DMG_OUT"
+              xcrun notarytool submit "$DMG_OUT" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "$DMG_OUT"
+              xcrun stapler validate "$DMG_OUT"
+              codesign --verify --verbose=2 "$DMG_OUT"
+              spctl -a -vvv -t open --context context:primary-signature "$DMG_OUT"
+            fi
+
+            DMG_BYTES=$(stat -f%z "$DMG_OUT")
+            echo "$DMG_OUT size: $DMG_BYTES bytes"
+            if [ "$DMG_BYTES" -ge 10485760 ]; then
+              echo "ERROR: $DMG_OUT exceeds 10 MB limit ($DMG_BYTES bytes)"
+              exit 1
+            fi
+          done
+
+          if [ "$CAN_SIGN" = true ]; then
+            echo "mac_signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mac_signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage macOS release binaries onto draft GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" desktop/release/*.dmg desktop/release/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+      - name: Build, sign, validate, and upload Mac App Store Universal2 .pkg
+        id: mac_mas
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          PUBLISH_MAS: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish_release == true && inputs.publish_mac_app_store == true) }}
+          MAS_APP_CSC_LINK: ${{ secrets.MAS_APP_CSC_LINK }}
+          MAS_APP_CSC_KEY_PASSWORD: ${{ secrets.MAS_APP_CSC_KEY_PASSWORD }}
+          MAS_INSTALLER_CSC_LINK: ${{ secrets.MAS_INSTALLER_CSC_LINK }}
+          MAS_INSTALLER_CSC_KEY_PASSWORD: ${{ secrets.MAS_INSTALLER_CSC_KEY_PASSWORD }}
+          MAS_PROVISION_PROFILE_B64: ${{ secrets.MAS_PROVISION_PROFILE_B64 }}
+          MAS_BUNDLE_ID: ${{ secrets.MAS_BUNDLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          VERSION="${VERSION%%-*}"
+          OUT_DIR="$RUNNER_TEMP/mas-pkg"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          KEYCHAIN="$RUNNER_TEMP/mas-sign.keychain-db"
+          APP_P12="$RUNNER_TEMP/mas-app.p12"
+          INST_P12="$RUNNER_TEMP/mas-inst.p12"
+          PROFILE_FILE="$RUNNER_TEMP/mas.provisionprofile"
+          API_KEY_FILE=""
+          CREATED_KEYCHAIN=false
+          EXISTING_KEYCHAINS=()
+
+          while IFS= read -r line; do
+            kc=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+            [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+          done < <(security list-keychains -d user)
+
+          cleanup_mas() {
+            if [ "$CREATED_KEYCHAIN" = true ]; then
+              if [ ${#EXISTING_KEYCHAINS[@]} -gt 0 ]; then
+                security list-keychains -d user -s "${EXISTING_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+              fi
+              security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || rm -f "$KEYCHAIN"
+            fi
+            rm -f "$APP_P12" "$INST_P12" "$PROFILE_FILE"
+            if [ -n "$API_KEY_FILE" ]; then
+              rm -f "$API_KEY_FILE"
+            fi
+          }
+          trap cleanup_mas EXIT
+
+          decode_b64() {
+            local env_name="$1"
+            local out_path="$2"
+            ENV_NAME="$env_name" OUT_PATH="$out_path" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ[os.environ["ENV_NAME"]]
+          cleaned = re.sub(r"^data:[^;]+;base64,", "", raw.strip())
+          cleaned = re.sub(r"\s+", "", cleaned)
+          with open(os.environ["OUT_PATH"], "wb") as f:
+              f.write(base64.b64decode(cleaned))
+          PY
+          }
+
+          PROFILE_ARGS=()
+          if [ -n "${MAS_PROVISION_PROFILE_B64:-}" ]; then
+            decode_b64 MAS_PROVISION_PROFILE_B64 "$PROFILE_FILE"
+            PROFILE_ARGS+=(--provisioning-profile "$PROFILE_FILE")
+          fi
+
+          SEARCH_KC=()
+          if [ -n "${MAS_APP_CSC_LINK:-}" ] && [ -n "${MAS_APP_CSC_KEY_PASSWORD:-}" ]; then
+            KC_PASS="$(openssl rand -hex 24)"
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+            CREATED_KEYCHAIN=true
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+            decode_b64 MAS_APP_CSC_LINK "$APP_P12"
+            security import "$APP_P12" -P "$MAS_APP_CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            if [ -n "${MAS_INSTALLER_CSC_LINK:-}" ] && [ -n "${MAS_INSTALLER_CSC_KEY_PASSWORD:-}" ]; then
+              decode_b64 MAS_INSTALLER_CSC_LINK "$INST_P12"
+              security import "$INST_P12" -P "$MAS_INSTALLER_CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            fi
+            security list-keychains -d user -s "$KEYCHAIN" "${EXISTING_KEYCHAINS[@]}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign:,productbuild: -s -k "$KC_PASS" "$KEYCHAIN"
+            SEARCH_KC=("$KEYCHAIN")
+          fi
+
+          APP_ID="$(security find-identity -v -p codesigning "${SEARCH_KC[@]}" \
+            | grep -E "3rd Party Mac Developer Application|Apple Distribution" \
+            | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+          INST_ID="$(security find-identity -v "${SEARCH_KC[@]}" \
+            | grep -E "3rd Party Mac Developer Installer|Mac Installer Distribution" \
+            | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+
+          COMMON_ARGS=(
+            --skip-build
+            --version "$VERSION"
+            --build-number "$GITHUB_RUN_NUMBER"
+            --out-dir "$OUT_DIR"
+          )
+          if [ -n "${MAS_BUNDLE_ID:-}" ]; then
+            COMMON_ARGS+=(--bundle-id "$MAS_BUNDLE_ID")
+          fi
+          if [ -n "${APPLE_TEAM_ID:-}" ]; then
+            COMMON_ARGS+=(--team-id "$APPLE_TEAM_ID")
+          fi
+
+          if [ -z "$APP_ID" ] || [ -z "$INST_ID" ]; then
+            echo "Mac App Store signing certificates not configured; building unsigned Universal2 .pkg artifact for verification."
+            bash desktop/scripts/build-mas.sh "${COMMON_ARGS[@]}" --unsigned "${PROFILE_ARGS[@]}"
+            echo "mas_uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          SIGN_ARGS=(--app-sign "$APP_ID" --installer-sign "$INST_ID")
+          if [ "$CREATED_KEYCHAIN" = true ]; then
+            SIGN_ARGS+=(--keychain "$KEYCHAIN")
+          fi
+
+          bash desktop/scripts/build-mas.sh "${COMMON_ARGS[@]}" "${SIGN_ARGS[@]}" "${PROFILE_ARGS[@]}"
+
+          PKG_PATH="$OUT_DIR/DeskBridge-${VERSION}-mas-universal.pkg"
+          if [ "${PUBLISH_MAS}" != "true" ]; then
+            echo "publish_mac_app_store is false; skipping App Store Connect upload."
+            echo "mas_uploaded=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ] && [ -n "${ASC_API_KEY_P8:-}" ]; then
+            API_KEY_FILE="$RUNNER_TEMP/AuthKey_${ASC_API_KEY_ID}.p8"
+            API_KEY_FILE="$API_KEY_FILE" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ["ASC_API_KEY_P8"].strip()
+          out = os.environ["API_KEY_FILE"]
+          if "BEGIN PRIVATE KEY" in raw:
+              data = raw.encode("utf-8")
+          else:
+              cleaned = re.sub(r"\s+", "", raw)
+              data = base64.b64decode(cleaned)
+          with open(out, "wb") as f:
+              f.write(data)
+          os.chmod(out, 0o600)
+          PY
+            export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP"
+            echo "Validating $PKG_PATH with App Store Connect API key ${ASC_API_KEY_ID}..."
+            xcrun altool --validate-app -f "$PKG_PATH" --type macos \
+              --apiKey "$ASC_API_KEY_ID" --apiIssuer "$ASC_API_ISSUER_ID"
+            echo "Uploading $PKG_PATH to App Store Connect..."
+            xcrun altool --upload-app -f "$PKG_PATH" --type macos \
+              --apiKey "$ASC_API_KEY_ID" --apiIssuer "$ASC_API_ISSUER_ID"
+            echo "mas_uploaded=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
+            echo "Validating $PKG_PATH with Apple ID..."
+            xcrun altool --validate-app -f "$PKG_PATH" --type macos \
+              -u "$APPLE_ID" -p "$APPLE_APP_SPECIFIC_PASSWORD"
+            echo "Uploading $PKG_PATH to App Store Connect..."
+            xcrun altool --upload-app -f "$PKG_PATH" --type macos \
+              -u "$APPLE_ID" -p "$APPLE_APP_SPECIFIC_PASSWORD"
+            echo "mas_uploaded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "App Store Connect upload credentials missing. Signed .pkg uploaded as workflow artifact."
+            echo "mas_uploaded=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Mac App Store .pkg artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DeskBridge-macOS-AppStore-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          path: ${{ runner.temp }}/mas-pkg/*.pkg
+          if-no-files-found: ignore
+
+  build-win:
+    needs: prepare-release
+    runs-on: windows-latest
+    environment: release
+    outputs:
+      win_sign_mode: ${{ steps.win_sign.outputs.win_sign_mode }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sync version in Cargo.toml from release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            TARGET_VERSION="$VERSION" node -e '
+              const fs = require("fs");
+              const p = "desktop/Cargo.toml";
+              let t = fs.readFileSync(p, "utf8");
+              t = t.replace(/^version\s*=\s*"[^"]+"/m, `version = "${process.env.TARGET_VERSION}"`);
+              fs.writeFileSync(p, t);
+              console.log("Synced desktop/Cargo.toml version:", process.env.TARGET_VERSION);
+            '
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      # "release-v2" is the cache release-cache.yml keeps warm on main.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          shared-key: release-v2
+
+      - name: Build Pure Rust Windows release binary & run tests
+        shell: bash
+        env:
+          PREFETCH_TRUSTED_SIGNING: ${{ secrets.AZURE_ENDPOINT != '' }}
+        run: |
+          set -euo pipefail
+          if ! command -v makensis >/dev/null 2>&1 && [ ! -f "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+            choco install nsis -y --no-progress > "$RUNNER_TEMP/prefetch-nsis.log" 2>&1 &
+          fi
+          if [ "$PREFETCH_TRUSTED_SIGNING" = "true" ]; then
+            pwsh -NoProfile -NonInteractive -Command '
+              if (-not (Get-Module -ListAvailable -Name TrustedSigning | Where-Object { $_.Version -ge [version]"0.5.0" })) {
+                try { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null } catch {}
+                Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force -Repository PSGallery -Scope CurrentUser
+              }
+            ' > "$RUNNER_TEMP/prefetch-trustedsigning.log" 2>&1 &
+          fi
+          bash desktop/scripts/ci-build.sh
+          wait
+
+      - name: Stage Portable, build NSIS Installer, & Authenticode sign Windows binaries (< 10 MB)
+        id: win_sign
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ENDPOINT: ${{ secrets.AZURE_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+          AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p desktop/release
+          BUILT_EXE="desktop/target/x86_64-pc-windows-msvc/release/DeskBridge.exe"
+          PORTABLE_EXE="desktop/release/DeskBridge-Portable-${VERSION}-win-x64.exe"
+          SETUP_EXE="desktop/release/DeskBridge-Setup-${VERSION}-win-x64.exe"
+
+          HAS_AZURE=false
+          if [ -n "${AZURE_TENANT_ID:-}" ] && [ -n "${AZURE_CLIENT_ID:-}" ] && [ -n "${AZURE_CLIENT_SECRET:-}" ] && [ -n "${AZURE_ENDPOINT:-}" ] && [ -n "${AZURE_CODE_SIGNING_ACCOUNT:-}" ] && [ -n "${AZURE_CERT_PROFILE:-}" ] && [ -n "${AZURE_PUBLISHER_NAME:-}" ]; then
+            HAS_AZURE=true
+          fi
+
+          # Sign DeskBridge.exe first so both Portable and the exe inside Setup NSIS are Authenticode signed
+          if [ "$HAS_AZURE" = true ]; then
+            echo "Mode A: Signing DeskBridge.exe with Microsoft Azure Trusted Signing"
+            TARGET_EXE="$BUILT_EXE" pwsh -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              if (-not (Get-Module -ListAvailable -Name TrustedSigning | Where-Object { $_.Version -ge [version]"0.5.0" })) {
+                try { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null } catch {}
+                Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force -Repository PSGallery -Scope CurrentUser
+              }
+              Import-Module TrustedSigning
+              $exe = (Resolve-Path $env:TARGET_EXE).Path
+              Invoke-TrustedSigning `
+                -Endpoint $env:AZURE_ENDPOINT `
+                -CodeSigningAccountName $env:AZURE_CODE_SIGNING_ACCOUNT `
+                -CertificateProfileName $env:AZURE_CERT_PROFILE `
+                -TimestampRfc3161 "http://timestamp.acs.microsoft.com" `
+                -TimestampDigest "SHA256" `
+                -FileDigest "SHA256" `
+                -Description "DeskBridge Remote Desktop Support" `
+                -DescriptionUrl "https://support.kabronkline.com" `
+                -Files $exe
+            '
+          elif [ -n "${WIN_CSC_LINK:-}" ] && [ -n "${WIN_CSC_KEY_PASSWORD:-}" ]; then
+            echo "Mode B: Signing DeskBridge.exe with PFX certificate"
+            PFX_UNIX="$(cygpath -u "$RUNNER_TEMP")/win-sign.pfx"
+            PFX_WIN="$(cygpath -w "$PFX_UNIX")"
+            node -e 'const fs=require("fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.WIN_CSC_LINK.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, ""), "base64"));' "$PFX_UNIX"
+            SIGNTOOL="$(ls -1 "/c/Program Files (x86)/Windows Kits/10/bin/"*"/x64/signtool.exe" 2>/dev/null | sort -V | tail -n 1 || true)"
+            [ -n "$SIGNTOOL" ] || { echo "ERROR: signtool.exe not found"; exit 1; }
+            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support" /du "https://support.kabronkline.com" "$(cygpath -w "$BUILT_EXE")"
+          fi
+
+          cp "$BUILT_EXE" "$PORTABLE_EXE"
+
+          MAKENSIS="$(command -v makensis || echo "/c/Program Files (x86)/NSIS/makensis.exe")"
+          if [ ! -f "$MAKENSIS" ] && ! command -v makensis >/dev/null 2>&1; then
+            choco install nsis -y --no-progress
+            MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          fi
+          "$MAKENSIS" -DVERSION="$VERSION" -DEXE_PATH='target\x86_64-pc-windows-msvc\release\DeskBridge.exe' -DOUT_FILE="release\\DeskBridge-Setup-${VERSION}-win-x64.exe" desktop/installer.nsi
+
+          # Sign Setup NSIS installer
+          if [ "$HAS_AZURE" = true ]; then
+            echo "Mode A: Signing Setup installer with Microsoft Azure Trusted Signing"
+            TARGET_SETUP="$SETUP_EXE" pwsh -NoProfile -NonInteractive -Command '
+              $ErrorActionPreference = "Stop"
+              Import-Module TrustedSigning
+              $setup = (Resolve-Path $env:TARGET_SETUP).Path
+              Invoke-TrustedSigning `
+                -Endpoint $env:AZURE_ENDPOINT `
+                -CodeSigningAccountName $env:AZURE_CODE_SIGNING_ACCOUNT `
+                -CertificateProfileName $env:AZURE_CERT_PROFILE `
+                -TimestampRfc3161 "http://timestamp.acs.microsoft.com" `
+                -TimestampDigest "SHA256" `
+                -FileDigest "SHA256" `
+                -Description "DeskBridge Remote Desktop Support Installer" `
+                -DescriptionUrl "https://support.kabronkline.com" `
+                -Files $setup
+            '
+            echo "win_sign_mode=azure" >> "$GITHUB_OUTPUT"
+          elif [ -n "${WIN_CSC_LINK:-}" ] && [ -n "${WIN_CSC_KEY_PASSWORD:-}" ]; then
+            PFX_UNIX="$(cygpath -u "$RUNNER_TEMP")/win-sign.pfx"
+            PFX_WIN="$(cygpath -w "$PFX_UNIX")"
+            SIGNTOOL="$(ls -1 "/c/Program Files (x86)/Windows Kits/10/bin/"*"/x64/signtool.exe" 2>/dev/null | sort -V | tail -n 1 || true)"
+            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support Installer" /du "https://support.kabronkline.com" "$(cygpath -w "$SETUP_EXE")"
+            rm -f "$PFX_UNIX"
+            echo "win_sign_mode=pfx" >> "$GITHUB_OUTPUT"
+          else
+            echo "win_sign_mode=none" >> "$GITHUB_OUTPUT"
+          fi
+
+          for exe in "$PORTABLE_EXE" "$SETUP_EXE"; do
+            SIZE_BYTES=$(stat -c%s "$exe")
+            echo "$exe size: $SIZE_BYTES bytes"
+            if [ "$SIZE_BYTES" -ge 10485760 ]; then
+              echo "ERROR: $exe exceeds 10 MB limit ($SIZE_BYTES bytes)"
+              exit 1
+            fi
+          done
+
+      - name: Verify Windows Authenticode signatures (when signing configured)
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ENDPOINT: ${{ secrets.AZURE_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+          AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+        run: |
+          $hasAzure = @($env:AZURE_TENANT_ID, $env:AZURE_CLIENT_ID, $env:AZURE_CLIENT_SECRET, $env:AZURE_ENDPOINT, $env:AZURE_CODE_SIGNING_ACCOUNT, $env:AZURE_CERT_PROFILE, $env:AZURE_PUBLISHER_NAME | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -eq 7
+          $hasPfx = (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) -and (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_KEY_PASSWORD))
+          if (-not $hasAzure -and -not $hasPfx) {
+            Write-Host "Skipping Authenticode verification (unsigned build)."
+            exit 0
+          }
+          $targets = @(Get-Item "desktop/target/x86_64-pc-windows-msvc/release/DeskBridge.exe") + @(Get-ChildItem "desktop/release/*.exe")
+          foreach ($file in $targets) {
+            $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+            Write-Host ("{0}: Status={1} Subject={2} Timestamp={3}" -f $file.Name, $sig.Status, $sig.SignerCertificate.Subject, $sig.TimeStamperCertificate.Subject)
+            if ($sig.Status -ne "Valid") {
+              Write-Error ("Invalid Authenticode signature on {0}: {1} ({2})" -f $file.FullName, $sig.Status, $sig.StatusMessage)
+              exit 1
+            }
+            if ($null -eq $sig.TimeStamperCertificate) {
+              Write-Error ("Missing RFC 3161 timestamp on {0}" -f $file.FullName)
+              exit 1
+            }
+          }
+
+      - name: Build Windows Microsoft Store MSIX package
+        shell: bash
+        env:
+          MS_STORE_IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          node desktop/scripts/build-msix.mjs --skip-build --exe=desktop/target/x86_64-pc-windows-msvc/release/DeskBridge.exe
+
+      - name: Upload Microsoft Store MSIX artifact (kept separate from public release)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-msix-store-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          path: |
+            desktop/release/*.msix
+            desktop/release/*.msixupload
+          if-no-files-found: ignore
+
+      - name: Stage Windows release binaries onto draft GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" desktop/release/*.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+      - name: Setup Microsoft Store Developer CLI
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish_release == true && inputs.publish_ms_store == true) }}
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish MSIX to Microsoft Store (when Partner Center Entra ID secrets configured)
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish_release == true && inputs.publish_ms_store == true) }}
+        shell: pwsh
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          MS_STORE_APP_ID: ${{ secrets.MS_STORE_APP_ID }}
+        run: |
+          $missing = @($env:PARTNER_CENTER_TENANT_ID, $env:PARTNER_CENTER_SELLER_ID, $env:PARTNER_CENTER_CLIENT_ID, $env:PARTNER_CENTER_CLIENT_SECRET | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0
+          if ($missing) {
+            Write-Host "Partner Center Entra ID secrets not configured; skipping automated Microsoft Store publish. Download the windows-msix-store artifact to upload manually."
+            exit 0
+          }
+          $appId = if (-not [string]::IsNullOrWhiteSpace($env:MS_STORE_APP_ID)) { $env:MS_STORE_APP_ID } else { "9PJJD5JRWV81" }
+          $msixUpload = Get-ChildItem "desktop/release/*.msixupload" | Select-Object -First 1
+          if (-not $msixUpload) {
+            Write-Error "No .msixupload package found in desktop/release"
+            exit 1
+          }
+          msstore reconfigure `
+            --tenantId $env:PARTNER_CENTER_TENANT_ID `
+            --sellerId $env:PARTNER_CENTER_SELLER_ID `
+            --clientId $env:PARTNER_CENTER_CLIENT_ID `
+            --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Publishing $($msixUpload.FullName) to Microsoft Store app $appId..."
+          msstore publish $msixUpload.FullName --appId $appId --replacePackages --uploadTimeout 600
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  publish-release:
+    needs: [build-mac, build-win]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: src-checkout
+
+      - name: Download staged release binaries from draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p artifacts
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "DeskBridge-*.dmg" \
+            --pattern "DeskBridge-*-mac-*.zip" \
+            --pattern "DeskBridge-*.exe" \
+            --dir artifacts \
+            --clobber
+          ls -lh artifacts
+
+      - name: Generate source archives & SHA512SUMS.txt
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          git -C src-checkout archive --format=zip --prefix="DeskBridge-${VERSION}-source/" HEAD > "artifacts/DeskBridge-${VERSION}-source.zip"
+          git -C src-checkout archive --format=tar.gz --prefix="DeskBridge-${VERSION}-source/" HEAD > "artifacts/DeskBridge-${VERSION}-source.tar.gz"
+          cp src-checkout/SECURITY.md artifacts/SECURITY.md
+          (
+            cd artifacts
+            sha512sum DeskBridge-*.dmg DeskBridge-*.zip DeskBridge-*.exe DeskBridge-*.tar.gz > SHA512SUMS.txt
+          )
+          cat artifacts/SHA512SUMS.txt
+
+      - name: Generate SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            artifacts/*.dmg
+            artifacts/*.exe
+            artifacts/*.zip
+            artifacts/*.tar.gz
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          MAC_SIGNED: ${{ needs.build-mac.outputs.mac_signed }}
+          WIN_SIGN_MODE: ${{ needs.build-win.outputs.win_sign_mode }}
+        run: |
+          ls -lh artifacts
+          if [ "${MAC_SIGNED:-}" = "true" ]; then
+            MAC_DESC="macOS (Apple Silicon & Intel — Apple Developer ID Signed & Notarized by Kabron Kline, Team 7T43UAX458)"
+          else
+            MAC_DESC="macOS (Apple Silicon & Intel)"
+          fi
+          case "${WIN_SIGN_MODE:-}" in
+            azure)
+              WIN_DESC="Windows (Portable QuickSupport & Installer — Authenticode Signed via Microsoft Azure Artifact Signing by Kabron Kline)"
+              ;;
+            pfx)
+              WIN_DESC="Windows (Portable QuickSupport & Installer — Authenticode Signed)"
+              ;;
+            *)
+              WIN_DESC="Windows (Portable QuickSupport & Installer)"
+              ;;
+          esac
+          NOTES_FILE="release-notes.md"
+          rm -f "$NOTES_FILE"
+          printf "DeskBridge cross-platform remote desktop support clients for %s and %s, plus full source archives and SHA-512 checksums.\n\nPortal: https://support.kabronkline.com\nVerification & Source: https://support.kabronkline.com/security\n\n### SHA512SUMS.txt\n\`\`\`\n%s\n\`\`\`\n" "$MAC_DESC" "$WIN_DESC" "$(cat artifacts/SHA512SUMS.txt)" > "$NOTES_FILE"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --title "DeskBridge $RELEASE_TAG" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$RELEASE_TAG" artifacts/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "DeskBridge $RELEASE_TAG" \
+              --notes-file "$NOTES_FILE"
+          fi
+          rm -f "$NOTES_FILE"

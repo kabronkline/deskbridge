@@ -1,0 +1,36 @@
+# Rust / Desktop build outputs
+desktop/target/
+desktop/release/
+desktop/build-resources/
+target/
+release/
+
+# Xcode / iOS build outputs
+ios/build/
+ios/DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Secrets, certificates & local env
+.env
+.env.*
+*.pem
+*.p12
+*.p8
+*.pfx
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.msix
+*.msixupload
+*.appx
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

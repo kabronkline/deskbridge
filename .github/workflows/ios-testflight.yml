@@ -1,0 +1,267 @@
+name: iOS CI & TestFlight
+
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-testflight.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-testflight.yml'
+    tags:
+      - 'ios-v*'
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: 'Archive & upload IPA to TestFlight'
+        type: boolean
+        default: true
+      marketing_version:
+        description: 'Override MARKETING_VERSION (leave blank to use tag or project.yml)'
+        type: string
+        default: ''
+      build_number:
+        description: 'Override CURRENT_PROJECT_VERSION (leave blank for github.run_number)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  ios-test:
+    name: iOS Build & Unit Tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is installed
+        shell: bash
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+          xcodebuild -version
+
+      - name: Generate Xcode project & run unit tests
+        shell: bash
+        run: |
+          cd ios
+          xcodegen generate
+          SIM_UDID="$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))
+          candidates = []
+          for runtime, devs in data.get('devices', {}).items():
+              if 'iOS' not in runtime:
+                  continue
+              for d in devs:
+                  if d.get('isAvailable') and 'iPhone' in d.get('name', ''):
+                      candidates.append((runtime, d['name'], d['udid']))
+          if not candidates:
+              sys.exit('No available iPhone Simulator found')
+          candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+          print(candidates[0][2])
+          PY
+          )"
+          echo "Using iPhone Simulator UDID: ${SIM_UDID}"
+          xcodebuild test \
+            -project DeskBridge.xcodeproj \
+            -scheme DeskBridge \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            CODE_SIGNING_ALLOWED=NO
+
+  ios-testflight:
+    name: Archive & Upload to TestFlight
+    needs: ios-test
+    if: startsWith(github.ref, 'refs/tags/ios-v') || (github.event_name == 'workflow_dispatch' && inputs.upload_testflight)
+    runs-on: macos-15
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ensure XcodeGen is installed
+        shell: bash
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Resolve version and build number
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_BUILD: ${{ inputs.build_number }}
+        run: |
+          if [ -n "${INPUT_VERSION}" ]; then
+            VERSION="${INPUT_VERSION}"
+          elif [[ "${GITHUB_REF}" == refs/tags/ios-v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/ios-v}"
+          else
+            VERSION="$(grep -E '^\s*MARKETING_VERSION:' ios/project.yml | head -n1 | sed -E 's/.*"(.*)".*/\1/')"
+          fi
+          BUILD_NUM="${INPUT_BUILD:-${GITHUB_RUN_NUMBER}}"
+          echo "Resolved MARKETING_VERSION=${VERSION} CURRENT_PROJECT_VERSION=${BUILD_NUM}"
+          echo "marketing_version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUM}" >> "$GITHUB_OUTPUT"
+
+      - name: Archive, export IPA, and upload to TestFlight
+        shell: bash
+        env:
+          # Apple Distribution .p12 (uses IOS_DIST_CSC_LINK if set, else falls back to MAS_APP_CSC_LINK)
+          IOS_DIST_CSC_LINK: ${{ secrets.IOS_DIST_CSC_LINK || secrets.MAS_APP_CSC_LINK }}
+          IOS_DIST_CSC_KEY_PASSWORD: ${{ secrets.IOS_DIST_CSC_KEY_PASSWORD || secrets.MAS_APP_CSC_KEY_PASSWORD }}
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodegen generate
+
+          ARCHIVE_PATH="${RUNNER_TEMP}/DeskBridge.xcarchive"
+          EXPORT_DIR="${RUNNER_TEMP}/DeskBridgeExport"
+          KEYCHAIN="${RUNNER_TEMP}/ios-sign.keychain-db"
+          P12_FILE="${RUNNER_TEMP}/ios-dist.p12"
+          KEY_PATH=""
+          CREATED_KEYCHAIN=false
+          EXISTING_KEYCHAINS=()
+          PREV_DEFAULT_KC="$(security default-keychain -d user 2>/dev/null | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//' || true)"
+          while IFS= read -r line; do
+            kc=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*"//' -e 's/"[[:space:]]*$//')
+            [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+          done < <(security list-keychains -d user)
+
+          rm -rf "${ARCHIVE_PATH}" "${EXPORT_DIR}"
+
+          cleanup() {
+            if [ "$CREATED_KEYCHAIN" = true ]; then
+              if [ ${#EXISTING_KEYCHAINS[@]} -gt 0 ]; then
+                security list-keychains -d user -s "${EXISTING_KEYCHAINS[@]}" >/dev/null 2>&1 || true
+              fi
+              if [ -n "$PREV_DEFAULT_KC" ]; then
+                security default-keychain -d user -s "$PREV_DEFAULT_KC" >/dev/null 2>&1 || true
+              fi
+              security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || rm -f "$KEYCHAIN"
+            fi
+            rm -f "$P12_FILE"
+            if [ -n "${KEY_PATH}" ] && [ -f "${KEY_PATH}" ]; then
+              rm -f "${KEY_PATH}"
+            fi
+          }
+          trap cleanup EXIT
+
+          # On clean GitHub-hosted macOS runners, import the Apple Distribution .p12
+          # so xcodebuild can sign the archive alongside App Store Connect provisioning.
+          if [ -n "${IOS_DIST_CSC_LINK:-}" ] && [ -n "${IOS_DIST_CSC_KEY_PASSWORD:-}" ]; then
+            KC_PASS="$(openssl rand -hex 24)"
+            security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+            CREATED_KEYCHAIN=true
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+            P12_FILE="$P12_FILE" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ["IOS_DIST_CSC_LINK"]
+          cleaned = re.sub(r"^data:[^;]+;base64,", "", raw.strip())
+          cleaned = re.sub(r"\s+", "", cleaned)
+          with open(os.environ["P12_FILE"], "wb") as f:
+              f.write(base64.b64decode(cleaned))
+          PY
+            security import "$P12_FILE" -P "$IOS_DIST_CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" "${EXISTING_KEYCHAINS[@]}"
+            security default-keychain -d user -s "$KEYCHAIN"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+            echo "Imported Apple Distribution certificate into temporary CI keychain."
+          fi
+
+          AUTH_ARGS=(-allowProvisioningUpdates)
+          if [ -n "${ASC_API_KEY_P8:-}" ] && [ -n "${ASC_API_KEY_ID:-}" ] && [ -n "${ASC_API_ISSUER_ID:-}" ]; then
+            KEY_PATH="${RUNNER_TEMP}/AuthKey_${ASC_API_KEY_ID}.p8"
+            KEY_PATH="$KEY_PATH" python3 - <<'PY'
+          import base64, os, re
+          raw = os.environ["ASC_API_KEY_P8"].strip()
+          out = os.environ["KEY_PATH"]
+          if "BEGIN PRIVATE KEY" in raw:
+              data = raw.encode("utf-8")
+          else:
+              cleaned = re.sub(r"\s+", "", raw)
+              data = base64.b64decode(cleaned)
+          with open(out, "wb") as f:
+              f.write(data)
+          os.chmod(out, 0o600)
+          PY
+            AUTH_ARGS+=(
+              -authenticationKeyPath "${KEY_PATH}"
+              -authenticationKeyID "${ASC_API_KEY_ID}"
+              -authenticationKeyIssuerID "${ASC_API_ISSUER_ID}"
+            )
+            echo "Using App Store Connect API key ${ASC_API_KEY_ID}"
+          else
+            echo "ERROR: Configure ASC_API_KEY_ID, ASC_API_ISSUER_ID, and ASC_API_KEY_P8 secrets for GitHub-hosted iOS signing." >&2
+            exit 1
+          fi
+
+          xcodebuild archive \
+            -project DeskBridge.xcodeproj \
+            -scheme DeskBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "${ARCHIVE_PATH}" \
+            MARKETING_VERSION="${MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            "${AUTH_ARGS[@]}"
+
+          xcodebuild -exportArchive \
+            -archivePath "${ARCHIVE_PATH}" \
+            -exportPath "${EXPORT_DIR}" \
+            -exportOptionsPlist ExportOptions-AppStore.plist \
+            "${AUTH_ARGS[@]}"
+
+          IPA_PATH="$(find "${EXPORT_DIR}" -maxdepth 1 -name '*.ipa' | head -n1)"
+          if [ -z "${IPA_PATH}" ]; then
+            echo "ERROR: No .ipa found in ${EXPORT_DIR}"
+            exit 1
+          fi
+          echo "Exported IPA: ${IPA_PATH}"
+          mkdir -p "${RUNNER_TEMP}/ios-ipa"
+          cp "${IPA_PATH}" "${RUNNER_TEMP}/ios-ipa/"
+
+          if [ -n "${KEY_PATH}" ]; then
+            export API_PRIVATE_KEYS_DIR="${RUNNER_TEMP}"
+            xcrun altool --upload-app \
+              --type ios \
+              --file "${IPA_PATH}" \
+              --apiKey "${ASC_API_KEY_ID}" \
+              --apiIssuer "${ASC_API_ISSUER_ID}"
+          elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
+            xcrun altool --upload-app \
+              --type ios \
+              --file "${IPA_PATH}" \
+              -u "${APPLE_ID}" \
+              -p "${APPLE_APP_SPECIFIC_PASSWORD}"
+          else
+            echo "ERROR: Configure ASC_API_KEY_ID/ASC_API_ISSUER_ID/ASC_API_KEY_P8 or APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD secrets to upload to TestFlight."
+            exit 1
+          fi
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DeskBridge-iOS-${{ steps.version.outputs.marketing_version }}-${{ steps.version.outputs.build_number }}
+          path: ${{ runner.temp }}/ios-ipa/*.ipa
+          if-no-files-found: ignore

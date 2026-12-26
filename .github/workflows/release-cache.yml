@@ -1,0 +1,66 @@
+name: Warm Release Build Cache
+
+# Keeps the Rust release dependency cache warm on main so tag builds (which
+# can only restore caches saved on main or their own ref) compile in ~2-3 min
+# instead of cold (~9 min on Windows). Free on public GitHub-hosted runners.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'desktop/Cargo.toml'
+      - 'desktop/Cargo.lock'
+      - '.cargo/**'
+      - 'desktop/scripts/ci-build.sh'
+      - '.github/workflows/release-cache.yml'
+  schedule:
+    # Twice weekly so GitHub's 7-day cache TTL never evicts the warm cache.
+    - cron: '0 6 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a run in progress: a cold Windows build takes ~9 minutes, and a
+# cancelled run saves nothing. A newer run waits instead, then starts from the
+# cache the current run saves.
+concurrency:
+  group: release-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: warm-${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: win
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Runner OS, toolchain and cache settings must match the build-mac /
+      # build-win jobs in release.yml, or tags will miss this cache.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        id: rust-cache
+        with:
+          workspaces: desktop
+          shared-key: release-v2
+
+      # An exact hit means the cache already matches the current lockfile and
+      # toolchain; restoring it was enough to keep it from being evicted.
+      - name: Build like release.yml to populate the cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash desktop/scripts/ci-build.sh

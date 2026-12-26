@@ -1,0 +1,51 @@
+{
+  "identifier" : "E4A1B2C3",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : {
+    "_applicationInternalID" : "6740000000",
+    "_developerTeamID" : "7T43UAX458",
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "DB_PRO_GROUP",
+      "localizations" : [
+        {
+          "description" : "Unlimited remote support sessions and 1-year searchable session history.",
+          "displayName" : "DeskBridge Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "DeskBridge Pro",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "9.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "DB_PRO_ANNUAL_01",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Unlimited remote support sessions and 1-year searchable history.",
+              "displayName" : "DeskBridge Pro Annual",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.kabronkline.deskbridge.pro.annual",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "DeskBridge Pro Annual",
+          "subscriptionGroupID" : "DB_PRO_GROUP",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}
