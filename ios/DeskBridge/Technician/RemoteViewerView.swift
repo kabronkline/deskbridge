@@ -12,6 +12,14 @@ private enum ViewerPanel: String, Identifiable {
     var id: String { rawValue }
 }
 
+private enum WindowsUacMode: Equatable {
+    case activeSystem
+    case activeAdminNoSecDesk
+    case offAdminBlocked
+    case offStandardUser
+    case offUserUpgradeable
+}
+
 public struct RemoteViewerView: View {
     @StateObject private var controller: TechnicianSessionController
     @ObservedObject var settings: AppSettings
@@ -25,6 +33,7 @@ public struct RemoteViewerView: View {
     @State private var activePanel: ViewerPanel?
     @State private var showKeyboardBar = false
     @State private var showSasDialog = false
+    @State private var showUacStatusAlert = false
     @State private var showEndConfirm = false
     @State private var showFileImporter = false
     @State private var shareURL: URL?
@@ -108,7 +117,16 @@ public struct RemoteViewerView: View {
                                 .buttonStyle(.bordered).font(.caption)
                             Button("Login") { showUacCredsSheet = true }
                                 .buttonStyle(.bordered).font(.caption)
+                        } else if windowsUacMode == .offStandardUser {
+                            Text("Standard User (Guest clicks locally)")
+                                .font(.caption2)
+                                .foregroundColor(DBTheme.amber)
+                            Button("Admin Upgrade") { controller.sendSpecialAction("elevate_service") }
+                                .buttonStyle(.bordered).font(.caption)
                         } else {
+                            Text("Mode Off")
+                                .font(.caption2)
+                                .foregroundColor(DBTheme.amber)
                             Button("Upgrade Service") { controller.sendSpecialAction("elevate_service") }
                                 .buttonStyle(.borderedProminent).tint(DBTheme.emerald).font(.caption)
                         }
@@ -210,14 +228,24 @@ public struct RemoteViewerView: View {
                     if let notice = controller.lastNotice {
                         VStack {
                             Spacer()
-                            Text(notice)
-                                .font(.caption.weight(.medium))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.black.opacity(0.75))
-                                .clipShape(Capsule())
-                                .padding(.bottom, 12)
+                            HStack(spacing: 6) {
+                                if controller.lastNoticeIsWarning {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.caption)
+                                        .foregroundColor(DBTheme.amber)
+                                }
+                                Text(notice)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundColor(controller.lastNoticeIsWarning ? DBTheme.amber : .white)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.black.opacity(0.8))
+                            .overlay(
+                                Capsule().stroke(controller.lastNoticeIsWarning ? DBTheme.amber.opacity(0.6) : Color.clear, lineWidth: 1)
+                            )
+                            .clipShape(Capsule())
+                            .padding(.bottom, 12)
                         }
                         .allowsHitTesting(false)
                     }
@@ -298,6 +326,17 @@ public struct RemoteViewerView: View {
                 Text("Waiting for peer encryption handshake...")
             }
         }
+        .alert("Windows UAC Secure Desktop", isPresented: $showUacStatusAlert) {
+            if let mode = windowsUacMode, mode != .activeSystem {
+                let btnTitle = mode == .offStandardUser ? "Upgrade Service (Admin Login)" : "Upgrade to System Service"
+                Button(btnTitle) {
+                    controller.sendSpecialAction("elevate_service")
+                }
+            }
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(uacStatusSummaryText)
+        }
         .sheet(item: $activePanel) { panel in
             panelSheet(panel)
         }
@@ -364,6 +403,33 @@ public struct RemoteViewerView: View {
                 .padding(.vertical, 5)
                 .background((controller.e2eeConfirmed ? DBTheme.emerald : DBTheme.amber).opacity(0.15))
                 .clipShape(Capsule())
+            }
+
+            if let mode = windowsUacMode {
+                let (label, icon, tint): (String, String, Color) = {
+                    switch mode {
+                    case .activeSystem: return ("UAC On", "checkmark.shield.fill", DBTheme.emerald)
+                    case .activeAdminNoSecDesk: return ("UAC Admin", "checkmark.shield.fill", DBTheme.emerald)
+                    case .offAdminBlocked: return ("UAC Off", "shield.slash.fill", DBTheme.amber)
+                    case .offStandardUser: return ("Std User", "exclamationmark.shield.fill", DBTheme.amber)
+                    case .offUserUpgradeable: return ("UAC Off", "shield.slash", DBTheme.textSecondary)
+                    }
+                }()
+                Button {
+                    showUacStatusAlert = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: icon)
+                            .font(.caption2)
+                        Text(label)
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundColor(tint)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(tint.opacity(0.15))
+                    .clipShape(Capsule())
+                }
             }
 
             if controller.fps > 0 || controller.rttMs != nil {
@@ -663,8 +729,31 @@ public struct RemoteViewerView: View {
                     Button(controller.inputLocked ? "Unlock Guest Input" : "Lock Guest Input") {
                         controller.toggleInputLock()
                     }
-                    Button("Elevate as Admin") { controller.sendSpecialAction("elevate_admin") }
-                    Button("Upgrade to System Service (UAC)") { controller.sendSpecialAction("elevate_service") }
+                    if controller.guestInfo?.isWindowsGuest == true, let mode = windowsUacMode {
+                        switch mode {
+                        case .activeSystem:
+                            Label("UAC Secure Desktop Active", systemImage: "checkmark.shield.fill")
+                                .disabled(true)
+                        case .activeAdminNoSecDesk, .offAdminBlocked:
+                            Button("Upgrade to System Service (Instant)") {
+                                controller.sendSpecialAction("elevate_service")
+                            }
+                        case .offStandardUser:
+                            Button("Upgrade to System Service (Admin Login)") {
+                                controller.sendSpecialAction("elevate_service")
+                            }
+                            Button("Elevate as Admin (Admin Login)") {
+                                controller.sendSpecialAction("elevate_admin")
+                            }
+                        case .offUserUpgradeable:
+                            Button("Upgrade to System Service (UAC)") {
+                                controller.sendSpecialAction("elevate_service")
+                            }
+                            Button("Elevate as Admin") {
+                                controller.sendSpecialAction("elevate_admin")
+                            }
+                        }
+                    }
                     Button("Refresh Screen") { controller.sendSpecialAction("refresh_screen") }
                     Divider()
                     Button("Sign Out Guest") { controller.sendSpecialAction("sign_out") }
@@ -976,8 +1065,94 @@ public struct RemoteViewerView: View {
         .background(DBTheme.background)
     }
 
+    private var windowsUacMode: WindowsUacMode? {
+        guard let g = controller.guestInfo, g.isWindowsGuest else { return nil }
+        let snap = controller.desktopState
+        let isSystem = snap?.isSystem ?? g.isSystem ?? false
+        if isSystem { return .activeSystem }
+        let isElevated = snap?.isElevated ?? g.isElevated ?? false
+        let secureDesktop = g.uacSecureDesktopEnabled ?? true
+        let canInteract = snap?.canInteractWithUac ?? g.canInteractWithUac ?? (isElevated && !secureDesktop)
+        if isElevated {
+            return canInteract ? .activeAdminNoSecDesk : .offAdminBlocked
+        }
+        if g.canElevate == false {
+            return .offStandardUser
+        }
+        return .offUserUpgradeable
+    }
+
+    private var formattedServiceState: String {
+        switch controller.desktopState?.serviceState ?? controller.guestInfo?.serviceState ?? "unknown" {
+        case "running": return "Running"
+        case "stopped": return "Stopped"
+        case "not_installed": return "Not Installed"
+        case "unavailable": return "Unavailable"
+        default: return "Unknown"
+        }
+    }
+
+    private var uacStatusSummaryText: String {
+        guard let mode = windowsUacMode else { return "" }
+        let osPolicy: String = {
+            if let enabled = controller.guestInfo?.uacSecureDesktopEnabled {
+                return enabled ? "Enabled" : "Disabled"
+            }
+            return "Unknown"
+        }()
+        let desc: String
+        let acct: String
+        switch mode {
+        case .activeSystem:
+            desc = "Active — DeskBridgeService (LocalSystem) can view and respond to UAC prompts, lock screens, and Ctrl+Alt+Del."
+            acct = "LocalSystem Service"
+        case .activeAdminNoSecDesk:
+            desc = "Active (Admin) — OS Secure Desktop dimming is disabled, so UAC prompts are controllable."
+            acct = "Administrator (Elevated)"
+        case .offAdminBlocked:
+            desc = "Off — OS Secure Desktop blocks Admin mode. Upgrade to System Service (no UAC click needed)."
+            acct = "Administrator (Elevated)"
+        case .offStandardUser:
+            desc = "Off — Guest is a Standard Windows user (non-admin). Installing System Service requires Administrator credentials; otherwise the Guest clicks UAC prompts locally."
+            acct = "Standard User (Non-Admin)"
+        case .offUserUpgradeable:
+            desc = "Off — Running in user mode. Upgrade to System Service once for full UAC Secure Desktop control."
+            acct = "Administrator (Standard Token)"
+        }
+        return "\(desc)\n\nGuest Account: \(acct)\nSystem Service: \(formattedServiceState)\nOS Secure Desktop Policy: \(osPolicy)"
+    }
+
     private var diagnosticsPanel: some View {
         List {
+            if let info = controller.guestInfo, info.isWindowsGuest, let mode = windowsUacMode {
+                Section("Windows Privilege & UAC") {
+                    let uacLabel: String = {
+                        switch mode {
+                        case .activeSystem: return "Active (LocalSystem)"
+                        case .activeAdminNoSecDesk: return "Active (Admin)"
+                        default: return "Off (Guest handles locally)"
+                        }
+                    }()
+                    let acctLabel: String = {
+                        switch mode {
+                        case .activeSystem: return "LocalSystem Service"
+                        case .activeAdminNoSecDesk, .offAdminBlocked: return "Administrator (Elevated)"
+                        case .offUserUpgradeable: return "Administrator (Standard Token)"
+                        case .offStandardUser: return "Standard User (Non-Admin)"
+                        }
+                    }()
+                    let osPolicy: String = {
+                        if let enabled = info.uacSecureDesktopEnabled {
+                            return enabled ? "Enabled" : "Disabled"
+                        }
+                        return "Unknown"
+                    }()
+                    LabeledContent("UAC Secure Desktop", value: uacLabel)
+                    LabeledContent("Guest Account", value: acctLabel)
+                    LabeledContent("System Service", value: formattedServiceState)
+                    LabeledContent("OS Secure Desktop Policy", value: osPolicy)
+                }
+            }
             if controller.telemetryLoading {
                 ProgressView("Collecting diagnostics...")
             } else if let tel = controller.telemetry {

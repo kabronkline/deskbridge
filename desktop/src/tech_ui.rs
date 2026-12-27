@@ -751,10 +751,53 @@ pub fn render_technician_viewer(
                         if tech_snap.e2ee_confirmed { EMERALD_TEXT } else { AMBER_TEXT },
                     );
                 }
-                if tech_snap.guest_info.as_ref().and_then(|g| g.is_system) == Some(true) {
-                    badge(ui, "SYSTEM · UAC Ready", EMERALD_SOFT, EMERALD_TEXT);
-                } else if tech_snap.guest_info.as_ref().and_then(|g| g.is_elevated) == Some(true) {
-                    badge(ui, "Admin", AMBER_SOFT, AMBER_TEXT);
+                let uac_mode = classify_windows_uac_mode(
+                    tech_snap.guest_info.as_ref(),
+                    tech_snap.desktop_state.as_ref(),
+                );
+                if let Some(mode) = uac_mode {
+                    let (label, dot, bg, fg, tip) = match mode {
+                        WindowsUacMode::ActiveSystem => (
+                            "UAC Secure Desktop: ON (SYSTEM)",
+                            EMERALD,
+                            EMERALD_SOFT,
+                            EMERALD_TEXT,
+                            "DeskBridgeService (LocalSystem) is active. You can view and respond to UAC Secure Desktop prompts, lock screens, and send Ctrl+Alt+Del.",
+                        ),
+                        WindowsUacMode::ActiveAdminNoSecDesk => (
+                            "UAC Mode: ON (Admin)",
+                            EMERALD,
+                            EMERALD_SOFT,
+                            EMERALD_TEXT,
+                            "Elevated Administrator mode is active and Windows OS Secure Desktop dimming is disabled, so UAC prompts are controllable.",
+                        ),
+                        WindowsUacMode::OffAdminBlocked => (
+                            "UAC Secure Desktop: OFF (Admin)",
+                            AMBER,
+                            AMBER_SOFT,
+                            AMBER_TEXT,
+                            "Guest is elevated as Admin, but Windows OS Secure Desktop blocks remote UAC prompts. Use Actions -> Upgrade to System Service (no UAC click needed).",
+                        ),
+                        WindowsUacMode::OffStandardUser => (
+                            "UAC Secure Desktop: OFF · Standard User",
+                            AMBER,
+                            AMBER_SOFT,
+                            AMBER_TEXT,
+                            "Guest is signed in as a Standard Windows user (non-admin). Installing DeskBridgeService requires Administrator credentials; otherwise the Guest handles UAC prompts locally.",
+                        ),
+                        WindowsUacMode::OffUserUpgradeable => (
+                            "UAC Secure Desktop: OFF",
+                            TEXT_MUTED,
+                            BG_INSET,
+                            TEXT_SECONDARY,
+                            "Running in user mode. Use Actions -> Upgrade to System Service (UAC Secure Desktop) for full UAC prompt and lock screen control.",
+                        ),
+                    };
+                    ui.horizontal(|ui| {
+                        status_badge(ui, label, dot, bg, fg);
+                    })
+                    .response
+                    .on_hover_text(tip);
                 }
 
                 let end_btn = egui::Button::new(RichText::new("End Session").size(12.5).strong().color(TEXT_PRIMARY))
@@ -914,17 +957,64 @@ pub fn render_technician_viewer(
                         }));
                         ui.close();
                     }
-                    if ui.button("Elevate as Admin").clicked() {
-                        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
-                            action: "elevate_admin".into(),
-                        }));
-                        ui.close();
-                    }
-                    if ui.button("Upgrade to System Service (UAC)").clicked() {
-                        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
-                            action: "elevate_service".into(),
-                        }));
-                        ui.close();
+                    if let Some(uac_mode) = classify_windows_uac_mode(
+                        tech_snap.guest_info.as_ref(),
+                        tech_snap.desktop_state.as_ref(),
+                    ) {
+                        match uac_mode {
+                            WindowsUacMode::ActiveSystem => {
+                                ui.label(
+                                    RichText::new("✓ UAC Secure Desktop Active (SYSTEM)")
+                                        .size(12.0)
+                                        .color(EMERALD_TEXT),
+                                );
+                            }
+                            WindowsUacMode::ActiveAdminNoSecDesk
+                            | WindowsUacMode::OffAdminBlocked => {
+                                if ui.button("Upgrade to System Service (Instant — No UAC)").clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                    ui.close();
+                                }
+                            }
+                            WindowsUacMode::OffStandardUser => {
+                                if ui
+                                    .button("Upgrade to System Service (Admin Login Required)")
+                                    .on_hover_text("Guest is a Standard Windows user. Windows will ask for Administrator credentials.")
+                                    .clicked()
+                                {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                    ui.close();
+                                }
+                                if ui
+                                    .button("Elevate as Admin (Admin Login Required)")
+                                    .on_hover_text("Guest is a Standard Windows user. Windows will ask for Administrator credentials.")
+                                    .clicked()
+                                {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_admin".into(),
+                                    }));
+                                    ui.close();
+                                }
+                            }
+                            WindowsUacMode::OffUserUpgradeable => {
+                                if ui.button("Upgrade to System Service (UAC Secure Desktop)").clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                    ui.close();
+                                }
+                                if ui.button("Elevate as Admin").clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_admin".into(),
+                                    }));
+                                    ui.close();
+                                }
+                            }
+                        }
                     }
                     ui.separator();
                     for (act, lbl) in [
@@ -1030,7 +1120,8 @@ pub fn render_technician_viewer(
                 }
             });
             if let Some(notice) = &tech_snap.last_notice {
-                ui.label(RichText::new(notice).size(11.5).color(SKY));
+                let col = if tech_snap.last_notice_is_warning { AMBER_TEXT } else { SKY };
+                ui.label(RichText::new(notice).size(11.5).color(col));
             }
 
             // Inline Power Action Confirmation
@@ -1094,11 +1185,43 @@ pub fn render_technician_viewer(
                                 }
                             });
                         } else {
-                            ui.label(RichText::new("Install System Service once to view & click UAC prompts.").size(12.0).color(AMBER_TEXT));
-                            if primary_btn(ui, "Upgrade to System Service", EMERALD).clicked() {
-                                let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
-                                    action: "elevate_service".into(),
-                                }));
+                            let uac_mode = classify_windows_uac_mode(
+                                tech_snap.guest_info.as_ref(),
+                                tech_snap.desktop_state.as_ref(),
+                            );
+                            if uac_mode == Some(WindowsUacMode::OffStandardUser) {
+                                ui.label(
+                                    RichText::new("Guest is a Standard Windows user — ask Guest to respond to the UAC prompt locally (or enter Admin credentials).")
+                                        .size(12.0)
+                                        .color(AMBER_TEXT),
+                                );
+                                if secondary_btn(ui, "Upgrade Service (Admin Login)").clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                }
+                            } else if uac_mode == Some(WindowsUacMode::OffAdminBlocked) {
+                                ui.label(
+                                    RichText::new("Windows UAC Secure Desktop is blocking Admin mode. Upgrade to System Service (no UAC click needed).")
+                                        .size(12.0)
+                                        .color(AMBER_TEXT),
+                                );
+                                if primary_btn(ui, "Upgrade to System Service", EMERALD).clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                }
+                            } else {
+                                ui.label(
+                                    RichText::new("UAC Secure Desktop mode is off — Guest must respond locally, or upgrade to System Service once.")
+                                        .size(12.0)
+                                        .color(AMBER_TEXT),
+                                );
+                                if primary_btn(ui, "Upgrade to System Service", EMERALD).clicked() {
+                                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::SpecialAction {
+                                        action: "elevate_service".into(),
+                                    }));
+                                }
                             }
                         }
                     });
@@ -2104,6 +2227,67 @@ fn render_side_drawer(
         }
 
         TechSidePanel::SysInfo => {
+            if let (Some(uac_mode), Some(g)) = (
+                classify_windows_uac_mode(
+                    tech_snap.guest_info.as_ref(),
+                    tech_snap.desktop_state.as_ref(),
+                ),
+                tech_snap.guest_info.as_ref(),
+            ) {
+                card_frame(ui, BG_INSET, BORDER_SUBTLE, |ui| {
+                    ui.label(
+                        RichText::new("Windows Privilege & UAC")
+                            .strong()
+                            .size(12.5)
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.add_space(4.0);
+                    let uac_text = match uac_mode {
+                        WindowsUacMode::ActiveSystem => "Active (LocalSystem)",
+                        WindowsUacMode::ActiveAdminNoSecDesk => "Active (Admin)",
+                        _ => "Off (Guest handles UAC locally)",
+                    };
+                    let uac_col = match uac_mode {
+                        WindowsUacMode::ActiveSystem | WindowsUacMode::ActiveAdminNoSecDesk => {
+                            EMERALD_TEXT
+                        }
+                        _ => AMBER_TEXT,
+                    };
+                    let acct_text = match uac_mode {
+                        WindowsUacMode::ActiveSystem => "LocalSystem Service",
+                        WindowsUacMode::ActiveAdminNoSecDesk
+                        | WindowsUacMode::OffAdminBlocked => "Administrator (Elevated)",
+                        WindowsUacMode::OffUserUpgradeable => "Administrator (Standard Token)",
+                        WindowsUacMode::OffStandardUser => "Standard User (Non-Admin)",
+                    };
+                    let svc_state = tech_snap
+                        .desktop_state
+                        .as_ref()
+                        .map(|d| d.service_state.as_str())
+                        .or(g.service_state.as_deref());
+                    let os_sec_desk = match g.uac_secure_desktop_enabled {
+                        Some(true) => "Enabled",
+                        Some(false) => "Disabled",
+                        None => "Unknown",
+                    };
+                    ui.label(RichText::new(format!("UAC Secure Desktop: {uac_text}")).size(11.5).color(uac_col));
+                    ui.label(RichText::new(format!("Guest Account: {acct_text}")).size(11.5).color(TEXT_SECONDARY));
+                    ui.label(
+                        RichText::new(format!(
+                            "System Service: {}",
+                            format_service_state_label(svc_state)
+                        ))
+                        .size(11.5)
+                        .color(TEXT_SECONDARY),
+                    );
+                    ui.label(
+                        RichText::new(format!("OS Secure Desktop Policy: {os_sec_desk}"))
+                            .size(11.5)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+                ui.add_space(6.0);
+            }
             ui.horizontal(|ui| {
                 ui.label(RichText::new("System Telemetry").strong().color(TEXT_PRIMARY));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -2222,6 +2406,68 @@ fn render_side_drawer(
                     }
                 });
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowsUacMode {
+    ActiveSystem,
+    ActiveAdminNoSecDesk,
+    OffAdminBlocked,
+    OffStandardUser,
+    OffUserUpgradeable,
+}
+
+fn classify_windows_uac_mode(
+    guest_info: Option<&crate::protocol::GuestInfo>,
+    desktop_state: Option<&crate::win_uac::DesktopStateSnapshot>,
+) -> Option<WindowsUacMode> {
+    let g = guest_info?;
+    if !g.platform.to_ascii_lowercase().starts_with("win") {
+        return None;
+    }
+    let is_system = desktop_state
+        .map(|d| d.is_system)
+        .or(g.is_system)
+        .unwrap_or(false);
+    if is_system {
+        return Some(WindowsUacMode::ActiveSystem);
+    }
+    let is_elevated = desktop_state
+        .map(|d| d.is_elevated)
+        .or(g.is_elevated)
+        .unwrap_or(false);
+    let secure_desktop_enabled = g.uac_secure_desktop_enabled.unwrap_or(true);
+    let can_interact = desktop_state
+        .map(|d| d.can_interact_with_uac)
+        .or(g.can_interact_with_uac)
+        .unwrap_or_else(|| {
+            crate::win_uac::compute_can_interact_with_uac(
+                is_system,
+                is_elevated,
+                secure_desktop_enabled,
+            )
+        });
+    if is_elevated {
+        if can_interact {
+            Some(WindowsUacMode::ActiveAdminNoSecDesk)
+        } else {
+            Some(WindowsUacMode::OffAdminBlocked)
+        }
+    } else if g.can_elevate == Some(false) {
+        Some(WindowsUacMode::OffStandardUser)
+    } else {
+        Some(WindowsUacMode::OffUserUpgradeable)
+    }
+}
+
+fn format_service_state_label(state: Option<&str>) -> &'static str {
+    match state.unwrap_or("unknown") {
+        "running" => "Running",
+        "stopped" => "Stopped",
+        "not_installed" => "Not Installed",
+        "unavailable" => "Unavailable",
+        _ => "Unknown",
     }
 }
 
@@ -2498,5 +2744,121 @@ mod tests {
             assert!(!out.shapes.is_empty());
         }
         assert!(rendered);
+    }
+
+    fn sample_guest_info(platform: &str) -> crate::protocol::GuestInfo {
+        crate::protocol::GuestInfo {
+            hostname: "HOST".into(),
+            platform: platform.into(),
+            os_version: "11".into(),
+            arch: "x64".into(),
+            username: "user".into(),
+            app_version: "2.2.0".into(),
+            device_id: None,
+            displays: Vec::new(),
+            capabilities: None,
+            shells: None,
+            is_elevated: Some(false),
+            can_elevate: Some(true),
+            is_system: Some(false),
+            service_state: Some("not_installed".into()),
+            active_desktop: Some("Default".into()),
+            uac_prompt_active: Some(false),
+            uac_secure_desktop_enabled: Some(true),
+            can_interact_with_uac: Some(false),
+            active_console_user: None,
+            permissions_granted: None,
+        }
+    }
+
+    #[test]
+    fn classifies_windows_uac_modes_accurately() {
+        assert_eq!(classify_windows_uac_mode(None, None), None);
+        assert_eq!(classify_windows_uac_mode(Some(&sample_guest_info("darwin")), None), None);
+        assert_eq!(classify_windows_uac_mode(Some(&sample_guest_info("ios")), None), None);
+
+        let mut g = sample_guest_info("win32");
+        assert_eq!(
+            classify_windows_uac_mode(Some(&g), None),
+            Some(WindowsUacMode::OffUserUpgradeable)
+        );
+
+        g.can_elevate = Some(false);
+        assert_eq!(
+            classify_windows_uac_mode(Some(&g), None),
+            Some(WindowsUacMode::OffStandardUser)
+        );
+
+        g.is_elevated = Some(true);
+        g.uac_secure_desktop_enabled = Some(true);
+        g.can_interact_with_uac = Some(false);
+        assert_eq!(
+            classify_windows_uac_mode(Some(&g), None),
+            Some(WindowsUacMode::OffAdminBlocked)
+        );
+
+        g.uac_secure_desktop_enabled = Some(false);
+        g.can_interact_with_uac = Some(true);
+        assert_eq!(
+            classify_windows_uac_mode(Some(&g), None),
+            Some(WindowsUacMode::ActiveAdminNoSecDesk)
+        );
+
+        g.is_system = Some(true);
+        assert_eq!(
+            classify_windows_uac_mode(Some(&g), None),
+            Some(WindowsUacMode::ActiveSystem)
+        );
+
+        // desktop_state overrides stale guest_info
+        let stale = sample_guest_info("win32");
+        let live = crate::win_uac::DesktopStateSnapshot {
+            active_desktop: "Winlogon".into(),
+            uac_prompt_active: true,
+            can_interact_with_uac: true,
+            is_system: true,
+            is_elevated: true,
+            service_state: "running".into(),
+            active_console_user: Some("alice".into()),
+        };
+        assert_eq!(
+            classify_windows_uac_mode(Some(&stale), Some(&live)),
+            Some(WindowsUacMode::ActiveSystem)
+        );
+    }
+
+    #[test]
+    fn viewer_renders_standard_user_uac_banner_and_sysinfo_panel() {
+        let ctx = egui::Context::default();
+        let mut state = TechUiState::default();
+        state.side_panel = Some(TechSidePanel::SysInfo);
+        let mut tech_snap = TechState::default();
+        tech_snap.phase = TechSessionPhase::Active;
+        tech_snap.active_code = "654321".into();
+        tech_snap.join_url = "https://support.kabronkline.com/join/654321".into();
+        let mut g = sample_guest_info("win32");
+        g.can_elevate = Some(false);
+        g.uac_prompt_active = Some(true);
+        g.can_interact_with_uac = Some(false);
+        tech_snap.guest_info = Some(g);
+        let canvas_buf = Arc::new(Mutex::new(TechCanvasBuffer::default()));
+        let (tech_tx, _tech_rx) = mpsc::unbounded_channel();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 760.0))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let out = ctx.run_ui(raw_input.clone(), |ui| {
+                let _ = render_technician_viewer(
+                    &mut state,
+                    ui,
+                    &tech_snap,
+                    &canvas_buf,
+                    &tech_tx,
+                    &mut |_| {},
+                );
+            });
+            assert!(!out.shapes.is_empty());
+        }
     }
 }

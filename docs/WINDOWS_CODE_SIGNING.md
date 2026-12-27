@@ -16,8 +16,6 @@ The workflow separates macOS and Windows signing secrets across independent runn
 | `build-mac` | `macos-latest` | Sign, notarize & staple macOS `.app` / `.dmg` / `.zip` | `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | **Configured** |
 | `build-win` (Mode A) | `windows-latest` | Sign `deskbridge-input.exe` + Electron `.exe` installers via Azure Trusted Signing | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_ENDPOINT`, `AZURE_CODE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE`, `AZURE_PUBLISHER_NAME` | Optional |
 | `build-win` (Mode B) | `windows-latest` | Sign `deskbridge-input.exe` + Electron `.exe` installers via `.pfx` cert | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | Optional |
-| `build-win` (Store MSIX) | `windows-latest` | Package unsigned `.msix` + `.msixupload` (`windows-msix-store` artifact) for free Microsoft Store signing | `MS_STORE_IDENTITY_NAME`, `MS_STORE_PUBLISHER`, `MS_STORE_PUBLISHER_DISPLAY_NAME` | **Configured** |
-| `build-win` (Store Auto-Publish) | `windows-latest` | Auto-submit `.msixupload` to Microsoft Partner Center via `msstore` CLI | `PARTNER_CENTER_TENANT_ID`, `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID`, `PARTNER_CENTER_CLIENT_SECRET`, optional `MS_STORE_APP_ID` | Optional |
 | `publish-release` | `ubuntu-latest` | Publish checksums, source archives, SLSA provenance & binaries directly to `kabronkline/deskbridge` | *(uses built-in `GITHUB_TOKEN`)* | **Configured** |
 
 ### Compatibility Details
@@ -73,14 +71,6 @@ gh secret set WIN_CSC_KEY_PASSWORD --repo kabronkline/deskbridge --env release
 
 ---
 
-## 3B. Option 3 (\$0 Free): Microsoft Store MSIX Distribution
-
-If you want **$0 Windows code signing** with zero SmartScreen warnings for Microsoft Store users, publish the DeskBridge `.msix` package through a free Microsoft Store individual developer account (`https://storedeveloper.microsoft.com`). Microsoft re-signs the certified `.msix` with its own trusted Store certificate automatically.
-
-See [MICROSOFT_STORE_MSIX.md](MICROSOFT_STORE_MSIX.md) for the full Partner Center setup, `MS_STORE_*` secrets, `npm run package:win:msix` build script, local sideload test script, and certification notes.
-
----
-
 ## 4. Local Signing & Verification on Windows (PowerShell)
 
 Prerequisites on your Windows machine:
@@ -126,4 +116,4 @@ signtool verify /pa /v desktop\release\DeskBridge-Setup-1.0.0-win-x64.exe
    git tag v2.2.0
    git push origin v2.2.0
    ```
-   GitHub Actions automatically syncs `desktop/Cargo.toml` and `desktop/Info.plist` to `2.2.0`, signs/notarizes macOS builds, signs Windows builds, builds `.msix`/`.msixupload` (and auto-submits to Microsoft Store if `PARTNER_CENTER_*` secrets are set), generates `SHA512SUMS.txt` + source archives + SLSA provenance attestations, and publishes the release directly to `kabronkline/deskbridge` (which feeds `https://support.kabronkline.com/download/*`). To run a safe CI test build without modifying GitHub Releases or submitting to the Store, run `gh workflow run release.yml --ref main -f tag=v2.2.0 -f publish_release=false -f publish_ms_store=false -f publish_mac_app_store=false`.
+   GitHub Actions automatically syncs `desktop/Cargo.toml` and `desktop/Info.plist` to `2.2.0`, signs/notarizes macOS builds, signs Windows builds, generates `SHA512SUMS.txt` + source archives + SLSA provenance attestations, and publishes the release directly to `kabronkline/deskbridge` (which feeds `https://support.kabronkline.com/download/*`). To run a safe CI test build without modifying GitHub Releases or submitting to the Mac App Store, run `gh workflow run release.yml --ref main -f tag=v2.2.0 -f publish_release=false -f publish_mac_app_store=false`.

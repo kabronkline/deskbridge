@@ -24,7 +24,11 @@ pub enum ServiceAction {
 }
 
 pub fn is_service_supported() -> bool {
-    cfg!(target_os = "windows") && !crate::autostart::is_msix_packaged()
+    cfg!(target_os = "windows")
+}
+
+pub fn service_setup_log_path() -> std::path::PathBuf {
+    crate::config::machine_data_dir().join("service-setup.log")
 }
 
 pub fn query_service_state() -> ServiceInstallState {
@@ -55,11 +59,6 @@ pub fn request_elevated_service_action(
 ) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
-        if !is_service_supported() {
-            return Err(AppError::by_code("DB-5005").with_technical(
-                "Windows System Service is only available in the standard Windows Desktop build (not MSIX).",
-            ));
-        }
         os::request_elevated_service_action(action, seed_json)
     }
     #[cfg(not(target_os = "windows"))]
@@ -172,9 +171,9 @@ pub fn run_service_dispatcher() -> i32 {
 
 #[cfg(target_os = "windows")]
 mod os {
-    use super::{ServiceAction, ServiceInstallState};
+    use super::{service_setup_log_path, ServiceAction, ServiceInstallState};
     use crate::config::{
-        machine_config_path, machine_data_dir, machine_secure_dir, machine_status_path,
+        machine_config_path, machine_secure_dir, machine_status_path,
         read_service_status, write_service_status, ConfigPatch, ConfigStore, ServiceSeedPayload,
     };
     use crate::errors::AppError;
@@ -277,10 +276,6 @@ mod os {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| r"C:\Program Files".to_string());
         PathBuf::from(pf).join("DeskBridge").join("DeskBridge.exe")
-    }
-
-    pub fn service_setup_log_path() -> PathBuf {
-        machine_data_dir().join("service-setup.log")
     }
 
     fn write_setup_log(msg: &str) {
@@ -431,7 +426,7 @@ mod os {
         if launched == 0 {
             let err = unsafe { GetLastError() };
             if err == ERROR_CANCELLED {
-                return Err(AppError::by_code("DB-5004"));
+                return Err(AppError::uac_canceled(crate::input::can_process_elevate()));
             }
             return Err(AppError::by_code("DB-5005")
                 .with_technical(format!("ShellExecuteExW runas error {err}")));
@@ -1554,11 +1549,7 @@ mod tests {
         let state = query_service_state();
         #[cfg(target_os = "windows")]
         {
-            if crate::autostart::is_msix_packaged() {
-                assert_eq!(state, ServiceInstallState::Unavailable);
-            } else {
-                assert_ne!(state, ServiceInstallState::Starting);
-            }
+            assert_ne!(state, ServiceInstallState::Starting);
         }
         #[cfg(not(target_os = "windows"))]
         {

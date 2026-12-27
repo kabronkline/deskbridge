@@ -24,6 +24,64 @@ impl ActionOutcome {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum ElevationLaunchResult {
+    Launched,
+    Canceled,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum PreparedRemoteElevation {
+    Immediate(ActionOutcome),
+    RunElevated {
+        exe: std::path::PathBuf,
+        args: Vec<String>,
+        wait_for_exit: bool,
+        use_runas_uac: bool,
+        can_elevate: bool,
+        initial_message: String,
+    },
+}
+
+pub fn prepare_remote_elevation(
+    action: &str,
+    session_code: &str,
+    server_url: Option<&str>,
+    psk: Option<&str>,
+) -> PreparedRemoteElevation {
+    #[cfg(target_os = "windows")]
+    {
+        os::prepare_remote_elevation(action, session_code, server_url, psk)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (action, session_code, server_url, psk);
+        PreparedRemoteElevation::Immediate(ActionOutcome::fail(if cfg!(target_os = "macos") {
+            "macOS uses Screen Recording & Accessibility permissions instead of Windows UAC elevation."
+        } else {
+            "Windows UAC elevation is only supported on Windows Guests."
+        }))
+    }
+}
+
+pub fn execute_prepared_elevation(
+    exe: &std::path::Path,
+    args: &[String],
+    wait_for_exit: bool,
+    use_runas_uac: bool,
+) -> ElevationLaunchResult {
+    #[cfg(target_os = "windows")]
+    {
+        os::execute_prepared_elevation(exe, args, wait_for_exit, use_runas_uac)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (exe, args, wait_for_exit, use_runas_uac);
+        ElevationLaunchResult::Failed("Unsupported on this OS".into())
+    }
+}
+
 pub fn is_process_elevated() -> bool {
     os::is_process_elevated()
 }
@@ -334,13 +392,14 @@ impl InputController {
 
 #[cfg(target_os = "windows")]
 mod os {
-    use super::ActionOutcome;
+    use super::{ActionOutcome, ElevationLaunchResult, PreparedRemoteElevation};
     use crate::config::app_data_dir;
     use crate::protocol::{ModifiersState, OsPermissionsGranted};
-    use base64::Engine as _;
+    use std::ffi::OsStr;
     use std::mem::size_of;
+    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::process::CommandExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::{mpsc, OnceLock};
     use windows::core::{s, w};
@@ -348,12 +407,15 @@ mod os {
     use windows::Win32::System::LibraryLoader::{
         GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, POINT};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, POINT};
     use windows_sys::Win32::Security::{
         GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
     };
     use windows_sys::Win32::System::Shutdown::LockWorkStation;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject,
+    };
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
@@ -1051,12 +1113,251 @@ mod os {
         })
     }
 
-    fn encode_ps_utf16_b64(script: &str) -> String {
-        let utf16: Vec<u8> = script
-            .encode_utf16()
-            .flat_map(|u| u.to_le_bytes())
-            .collect();
-        base64::engine::general_purpose::STANDARD.encode(utf16)
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    fn quote_win_arg(arg: &str) -> String {
+        if !arg.contains([' ', '\t', '"']) {
+            return arg.to_string();
+        }
+        let mut out = String::from("\"");
+        let mut bs = 0usize;
+        for ch in arg.chars() {
+            match ch {
+                '\\' => bs += 1,
+                '"' => {
+                    out.push_str(&"\\".repeat(bs * 2 + 1));
+                    out.push('"');
+                    bs = 0;
+                }
+                _ => {
+                    out.push_str(&"\\".repeat(bs));
+                    out.push(ch);
+                    bs = 0;
+                }
+            }
+        }
+        out.push_str(&"\\".repeat(bs * 2));
+        out.push('"');
+        out
+    }
+
+    pub fn prepare_remote_elevation(
+        action: &str,
+        session_code: &str,
+        server_url: Option<&str>,
+        psk: Option<&str>,
+    ) -> PreparedRemoteElevation {
+        match action {
+            "elevate_admin" => {
+                if is_process_elevated() {
+                    return PreparedRemoteElevation::Immediate(ActionOutcome::ok(
+                        "DeskBridge is already running as Administrator.",
+                    ));
+                }
+                let Ok(exe) = std::env::current_exe() else {
+                    return PreparedRemoteElevation::Immediate(ActionOutcome::fail(
+                        "Unable to locate DeskBridge executable",
+                    ));
+                };
+                let data_dir = app_data_dir();
+                let handoff_json = serde_json::json!({
+                    "code": if session_code.trim().is_empty() { None } else { Some(session_code.trim()) },
+                    "psk": psk.filter(|s| !s.trim().is_empty()),
+                    "serverUrl": server_url.filter(|s| !s.trim().is_empty()),
+                    "dataDir": data_dir.to_string_lossy().to_string(),
+                    "autoAccept": !session_code.trim().is_empty(),
+                });
+                let pipe_spec = match crate::launch::start_one_shot_handoff_pipe(handoff_json.to_string()) {
+                    Ok(spec) => spec,
+                    Err(e) => {
+                        return PreparedRemoteElevation::Immediate(ActionOutcome::fail(format!(
+                            "Failed to prepare elevation handoff: {e}"
+                        )));
+                    }
+                };
+                let can_elevate = can_process_elevate();
+                let initial_message = if can_elevate {
+                    "Requested Administrator elevation — Guest sees a Windows UAC prompt.".to_string()
+                } else {
+                    "Guest is signed in as a Standard Windows user (non-admin). Windows is prompting for Administrator credentials — if unavailable, the session will continue in Standard User mode.".to_string()
+                };
+                PreparedRemoteElevation::RunElevated {
+                    exe,
+                    args: vec![
+                        "--takeover".to_string(),
+                        format!("--handoff-pipe={pipe_spec}"),
+                    ],
+                    wait_for_exit: false,
+                    use_runas_uac: true,
+                    can_elevate,
+                    initial_message,
+                }
+            }
+            "elevate_service" | "elevate_service_unattended" => {
+                if crate::win_uac::is_running_as_system() {
+                    return PreparedRemoteElevation::Immediate(ActionOutcome::ok(
+                        "DeskBridge is already running inside the LocalSystem Windows Service (UAC Secure Desktop mode is active).",
+                    ));
+                }
+                let Ok(exe) = std::env::current_exe() else {
+                    return PreparedRemoteElevation::Immediate(ActionOutcome::fail(
+                        "Unable to locate DeskBridge executable",
+                    ));
+                };
+                let store = crate::config::ConfigStore::new(crate::config::default_config_path());
+                let cfg_snap = store.get();
+                let enable_unattended =
+                    action == "elevate_service_unattended" || cfg_snap.unattended_enabled;
+                let seed = cfg_snap.to_seed_payload(Some(enable_unattended));
+                let handoff_json = serde_json::json!({
+                    "code": if session_code.trim().is_empty() { None } else { Some(session_code.trim()) },
+                    "psk": psk.filter(|s| !s.trim().is_empty()),
+                    "serverUrl": server_url.filter(|s| !s.trim().is_empty()),
+                    "dataDir": app_data_dir().to_string_lossy().to_string(),
+                    "autoAccept": !session_code.trim().is_empty(),
+                    "enableUnattended": enable_unattended,
+                    "seed": seed,
+                });
+                let pipe_spec = match crate::launch::start_one_shot_handoff_pipe(handoff_json.to_string()) {
+                    Ok(spec) => spec,
+                    Err(e) => {
+                        return PreparedRemoteElevation::Immediate(ActionOutcome::fail(format!(
+                            "Failed preparing service upgrade handoff: {e}"
+                        )));
+                    }
+                };
+                let elevated = is_process_elevated();
+                let can_elevate = can_process_elevate();
+                let initial_message = if elevated {
+                    "Upgrading live session into DeskBridge Windows Service (LocalSystem) — zero UAC click needed.".to_string()
+                } else if can_elevate {
+                    "Requested one-time UAC approval to upgrade into DeskBridge Windows Service (UAC Secure Desktop mode).".to_string()
+                } else {
+                    "Guest is signed in as a Standard Windows user (non-admin). Windows is prompting for Administrator credentials to install DeskBridgeService — if unavailable, the session will continue in Standard User mode.".to_string()
+                };
+                PreparedRemoteElevation::RunElevated {
+                    exe,
+                    args: vec![
+                        "--upgrade-to-service".to_string(),
+                        format!("--handoff-pipe={pipe_spec}"),
+                    ],
+                    wait_for_exit: true,
+                    use_runas_uac: !elevated,
+                    can_elevate,
+                    initial_message,
+                }
+            }
+            _ => PreparedRemoteElevation::Immediate(ActionOutcome::fail(format!(
+                "Unsupported elevation action: {action}"
+            ))),
+        }
+    }
+
+    pub fn execute_prepared_elevation(
+        exe: &Path,
+        args: &[String],
+        wait_for_exit: bool,
+        use_runas_uac: bool,
+    ) -> ElevationLaunchResult {
+        const ERROR_CANCELLED: u32 = 1223;
+        const SW_HIDE: i32 = 0;
+
+        if !use_runas_uac {
+            let mut child = match Command::new(exe)
+                .creation_flags(CREATE_NO_WINDOW)
+                .args(args)
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => return ElevationLaunchResult::Failed(format!("spawn failed: {e}")),
+            };
+            if wait_for_exit {
+                match child.wait() {
+                    Ok(status) if status.success() => ElevationLaunchResult::Launched,
+                    Ok(status) => {
+                        let tail = std::fs::read_to_string(crate::win_service::service_setup_log_path())
+                            .ok()
+                            .and_then(|s| s.lines().last().map(|l| l.to_string()))
+                            .unwrap_or_default();
+                        let code = status.code().unwrap_or(1);
+                        ElevationLaunchResult::Failed(if tail.is_empty() {
+                            format!("helper exited with code {code}")
+                        } else {
+                            format!("helper exited with code {code}: {tail}")
+                        })
+                    }
+                    Err(e) => ElevationLaunchResult::Failed(format!("wait failed: {e}")),
+                }
+            } else {
+                ElevationLaunchResult::Launched
+            }
+        } else {
+            let params = args
+                .iter()
+                .map(|a| quote_win_arg(a))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let verb_w = to_wide("runas");
+            let file_w = to_wide(&exe.to_string_lossy());
+            let params_w = to_wide(&params);
+
+            let mut sei: SHELLEXECUTEINFOW = unsafe { core::mem::zeroed() };
+            sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+            sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+            sei.lpVerb = verb_w.as_ptr();
+            sei.lpFile = file_w.as_ptr();
+            sei.lpParameters = params_w.as_ptr();
+            sei.nShow = SW_HIDE;
+
+            let launched = unsafe { ShellExecuteExW(&mut sei) };
+            if launched == 0 {
+                let err = unsafe { GetLastError() };
+                if err == ERROR_CANCELLED {
+                    return ElevationLaunchResult::Canceled;
+                }
+                return ElevationLaunchResult::Failed(format!("Win32 error {err}"));
+            }
+
+            if sei.hProcess.is_null() {
+                return ElevationLaunchResult::Launched;
+            }
+
+            if wait_for_exit {
+                let result = unsafe {
+                    let wait = WaitForSingleObject(sei.hProcess, 60_000);
+                    if wait != 0 {
+                        ElevationLaunchResult::Failed("timed out waiting for elevated helper".into())
+                    } else {
+                        let mut code: u32 = 1;
+                        if GetExitCodeProcess(sei.hProcess, &mut code) == 0 || code != 0 {
+                            let tail =
+                                std::fs::read_to_string(crate::win_service::service_setup_log_path())
+                                    .ok()
+                                    .and_then(|s| s.lines().last().map(|l| l.to_string()))
+                                    .unwrap_or_default();
+                            ElevationLaunchResult::Failed(if tail.is_empty() {
+                                format!("helper exited with code {code}")
+                            } else {
+                                format!("helper exited with code {code}: {tail}")
+                            })
+                        } else {
+                            ElevationLaunchResult::Launched
+                        }
+                    }
+                };
+                unsafe {
+                    let _ = CloseHandle(sei.hProcess);
+                }
+                result
+            } else {
+                unsafe {
+                    let _ = CloseHandle(sei.hProcess);
+                }
+                ElevationLaunchResult::Launched
+            }
+        }
     }
 
     fn system32_exe(name: &str) -> PathBuf {
@@ -1204,117 +1505,21 @@ mod os {
                 send_combo(&[0xA2, 0x41]);
                 ActionOutcome::ok("Sent Ctrl+A")
             }
-            "elevate_admin" => {
-                if crate::autostart::is_msix_packaged() {
-                    return ActionOutcome::fail(
-                        "Administrator elevation is not available in the Microsoft Store (MSIX) edition. Use the standard DeskBridge Windows installer for UAC elevation.",
-                    );
-                }
-                if is_process_elevated() {
-                    return ActionOutcome::ok("DeskBridge is already running as Administrator");
-                }
-                let Ok(exe) = std::env::current_exe() else {
-                    return ActionOutcome::fail("Unable to locate DeskBridge executable");
-                };
-                let data_dir = app_data_dir();
-                let handoff_json = serde_json::json!({
-                    "code": if session_code.trim().is_empty() { None } else { Some(session_code.trim()) },
-                    "psk": psk.filter(|s| !s.trim().is_empty()),
-                    "serverUrl": server_url.filter(|s| !s.trim().is_empty()),
-                    "dataDir": data_dir.to_string_lossy().to_string(),
-                    "autoAccept": !session_code.trim().is_empty(),
-                });
-                let pipe_spec = match crate::launch::start_one_shot_handoff_pipe(handoff_json.to_string()) {
-                    Ok(spec) => spec,
-                    Err(e) => return ActionOutcome::fail(format!("Failed to prepare elevation handoff: {e}")),
-                };
-                let encoded = encode_ps_utf16_b64(
-                    "Start-Process -FilePath $env:DB_EXE -ArgumentList @('--takeover','--handoff-pipe',$env:DB_HANDOFF) -Verb RunAs",
-                );
-                let res = Command::new(
-                    system32_exe("WindowsPowerShell")
-                        .join("v1.0")
-                        .join("powershell.exe"),
-                )
-                .creation_flags(CREATE_NO_WINDOW)
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-EncodedCommand",
-                    &encoded,
-                ])
-                .env("DB_EXE", exe.as_os_str())
-                .env("DB_HANDOFF", &pipe_spec)
-                .spawn();
-                match res {
-                    Ok(_) => ActionOutcome::ok(
-                        "Requested Administrator elevation — Guest sees a Windows UAC prompt",
-                    ),
-                    Err(e) => ActionOutcome::fail(format!("Failed to request elevation: {e}")),
-                }
-            }
-            "elevate_service" | "elevate_service_unattended" => {
-                if crate::autostart::is_msix_packaged() {
-                    return ActionOutcome::fail(
-                        "Windows System Service upgrade is not available in the Microsoft Store (MSIX) edition. Use the standard DeskBridge Windows installer.",
-                    );
-                }
-                if crate::win_uac::is_running_as_system() {
-                    return ActionOutcome::ok(
-                        "DeskBridge is already running inside the LocalSystem Windows Service (full UAC Secure Desktop access active).",
-                    );
-                }
-                let Ok(exe) = std::env::current_exe() else {
-                    return ActionOutcome::fail("Unable to locate DeskBridge executable");
-                };
-                let store = crate::config::ConfigStore::new(crate::config::default_config_path());
-                let cfg_snap = store.get();
-                let enable_unattended =
-                    action == "elevate_service_unattended" || cfg_snap.unattended_enabled;
-                let seed = cfg_snap.to_seed_payload(Some(enable_unattended));
-                let handoff_json = serde_json::json!({
-                    "code": if session_code.trim().is_empty() { None } else { Some(session_code.trim()) },
-                    "psk": psk.filter(|s| !s.trim().is_empty()),
-                    "serverUrl": server_url.filter(|s| !s.trim().is_empty()),
-                    "dataDir": app_data_dir().to_string_lossy().to_string(),
-                    "autoAccept": !session_code.trim().is_empty(),
-                    "enableUnattended": enable_unattended,
-                    "seed": seed,
-                });
-                let pipe_spec = match crate::launch::start_one_shot_handoff_pipe(handoff_json.to_string()) {
-                    Ok(spec) => spec,
-                    Err(e) => return ActionOutcome::fail(format!("Failed preparing service upgrade handoff: {e}")),
-                };
-                if is_process_elevated() {
-                    let res = Command::new(&exe)
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .args(["--upgrade-to-service", &format!("--handoff-pipe={pipe_spec}")])
-                        .spawn();
-                    match res {
-                        Ok(_) => ActionOutcome::ok(
-                            "Upgrading live session into DeskBridge Windows Service (LocalSystem) — zero UAC click needed.",
-                        ),
-                        Err(e) => ActionOutcome::fail(format!("Failed launching service upgrade helper: {e}")),
-                    }
-                } else {
-                    let encoded = encode_ps_utf16_b64(
-                        "Start-Process -FilePath $env:DB_EXE -ArgumentList @('--upgrade-to-service','--handoff-pipe',$env:DB_HANDOFF) -Verb RunAs",
-                    );
-                    let res = Command::new(
-                        system32_exe("WindowsPowerShell")
-                            .join("v1.0")
-                            .join("powershell.exe"),
-                    )
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encoded])
-                    .env("DB_EXE", exe.as_os_str())
-                    .env("DB_HANDOFF", &pipe_spec)
-                    .spawn();
-                    match res {
-                        Ok(_) => ActionOutcome::ok(
-                            "Requested one-time UAC approval to upgrade into DeskBridge Windows Service (full UAC Secure Desktop access).",
-                        ),
-                        Err(e) => ActionOutcome::fail(format!("Failed requesting service upgrade elevation: {e}")),
+            "elevate_admin" | "elevate_service" | "elevate_service_unattended" => {
+                match prepare_remote_elevation(action, session_code, server_url, psk) {
+                    PreparedRemoteElevation::Immediate(outcome) => outcome,
+                    PreparedRemoteElevation::RunElevated {
+                        exe,
+                        args,
+                        wait_for_exit,
+                        use_runas_uac,
+                        initial_message,
+                        ..
+                    } => {
+                        std::thread::spawn(move || {
+                            let _ = execute_prepared_elevation(&exe, &args, wait_for_exit, use_runas_uac);
+                        });
+                        ActionOutcome::ok(initial_message)
                     }
                 }
             }

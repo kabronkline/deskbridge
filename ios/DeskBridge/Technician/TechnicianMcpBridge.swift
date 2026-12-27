@@ -837,6 +837,16 @@ public final class TechnicianMcpBridge {
         case "request_elevation":
             guard perms.remoteControl else { throw McpRpcError("Guest disabled Remote Control.") }
             let isService = args["mode"]?.stringValue == "service"
+            if isService {
+                if controller.guestInfo?.isSystem == true {
+                    return (.object(["ok": .bool(true), "alreadySystem": .bool(true), "canInteractWithUac": .bool(true)]), "Already running as LocalSystem service")
+                }
+            } else if controller.guestInfo?.isElevated == true {
+                return (.object(["ok": .bool(true), "alreadyElevated": .bool(true)]), "Already elevated")
+            }
+            if controller.guestInfo?.canElevate == false && controller.guestInfo?.isElevated != true {
+                throw McpRpcError("Guest is a Standard Windows user (canElevate=false); elevation or Windows Service installation requires an Administrator password. Ask the Guest to handle UAC prompts locally.")
+            }
             let action = isService ? (args["enable_unattended"]?.boolValue == true ? "elevate_service_unattended" : "elevate_service") : "elevate_admin"
             controller.sendChat(isService ? "Upgrading to Windows System Service for full UAC control: \(args["reason"]?.stringValue ?? "")" : "Requesting Administrator elevation: \(args["reason"]?.stringValue ?? "")", senderName: "AI Co-Pilot")
             controller.sendSpecialAction(action)

@@ -112,13 +112,13 @@ public struct GuestInfo: Codable, Equatable, Sendable {
     public let displays: [DisplayInfo]
     public let capabilities: [String]?
     public let shells: [String]?
-    public let isElevated: Bool?
+    public var isElevated: Bool?
     public let canElevate: Bool?
-    public let isSystem: Bool?
-    public let serviceState: String?
-    public let activeDesktop: String?
+    public var isSystem: Bool?
+    public var serviceState: String?
+    public var activeDesktop: String?
     public var uacPromptActive: Bool?
-    public let uacSecureDesktopEnabled: Bool?
+    public var uacSecureDesktopEnabled: Bool?
     public var canInteractWithUac: Bool?
     public let activeConsoleUser: String?
     public let permissionsGranted: OsPermissionsGranted?
@@ -171,6 +171,10 @@ public struct GuestInfo: Codable, Equatable, Sendable {
         capabilities?.contains("ios_guided_support") == true
             || osVersion.lowercased().hasPrefix("ios")
             || osVersion.lowercased().hasPrefix("ipados")
+    }
+
+    public var isWindowsGuest: Bool {
+        platform.lowercased().hasPrefix("win")
     }
 }
 

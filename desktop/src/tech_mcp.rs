@@ -1634,6 +1634,14 @@ async fn execute_mcp_tool(
                         Some("Already running as LocalSystem service".into()),
                     ));
                 }
+                if guest_info.as_ref().and_then(|g| g.is_elevated) != Some(true)
+                    && guest_info.as_ref().and_then(|g| g.can_elevate) == Some(false)
+                {
+                    return Err((
+                        "Logged-in Guest user is a Standard Windows user (canElevate=false); installing DeskBridgeService requires an Administrator username & password. Continue in Standard User mode and ask the Guest to handle UAC prompts locally unless an Administrator is present.".into(),
+                        Some("STANDARD_USER_NO_ADMIN".into()),
+                    ));
+                }
                 let enable_unattended = args.get("enable_unattended").and_then(Value::as_bool) == Some(true);
                 let chat = ChatMessage {
                     id: format!("ai-{}-{}", now_ms(), rand::random::<u32>()),
@@ -1828,6 +1836,8 @@ async fn execute_mcp_tool(
                     "activeDesktop": desktop_state.as_ref().map(|d| d.active_desktop.as_str()).unwrap_or("Unknown"),
                     "isSystem": guest_info.as_ref().and_then(|g| g.is_system).unwrap_or(false),
                     "isElevated": guest_info.as_ref().and_then(|g| g.is_elevated).unwrap_or(false),
+                    "canElevate": guest_info.as_ref().and_then(|g| g.can_elevate),
+                    "uacSecureDesktopEnabled": guest_info.as_ref().and_then(|g| g.uac_secure_desktop_enabled),
                     "canInteractWithUac": guest_info.as_ref().and_then(|g| g.can_interact_with_uac).unwrap_or(false),
                     "note": "Update Guest DeskBridge for native UAC Secure Desktop inspection.",
                 });

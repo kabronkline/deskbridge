@@ -180,4 +180,45 @@ final class ProtocolAndComponentsTests: XCTestCase {
         badHeader[0] = 0
         XCTAssertNil(BroadcastFrameHeader.decode(from: badHeader))
     }
+
+    func testGuestInfoUacFieldsAndWindowsDetection() throws {
+        let json = """
+        {
+          "hostname": "WIN-TEST",
+          "platform": "win32",
+          "osVersion": "Windows 11",
+          "arch": "x64",
+          "username": "alice",
+          "appVersion": "2.2.0",
+          "displays": [],
+          "isElevated": false,
+          "canElevate": false,
+          "isSystem": false,
+          "serviceState": "not_installed",
+          "activeDesktop": "Default",
+          "uacPromptActive": false,
+          "uacSecureDesktopEnabled": true,
+          "canInteractWithUac": false
+        }
+        """.data(using: .utf8)!
+        var info = try JSONDecoder().decode(GuestInfo.self, from: json)
+        XCTAssertTrue(info.isWindowsGuest)
+        XCTAssertEqual(info.canElevate, false)
+        XCTAssertEqual(info.isSystem, false)
+        XCTAssertEqual(info.uacSecureDesktopEnabled, true)
+        XCTAssertEqual(info.canInteractWithUac, false)
+        XCTAssertEqual(info.serviceState, "not_installed")
+
+        // Verify live DesktopState updates can mutate privilege fields in place
+        info.isSystem = true
+        info.isElevated = true
+        info.serviceState = "running"
+        info.canInteractWithUac = true
+        info.uacSecureDesktopEnabled = true
+        info.activeDesktop = "Winlogon"
+        XCTAssertEqual(info.isSystem, true)
+        XCTAssertEqual(info.serviceState, "running")
+        XCTAssertEqual(info.canInteractWithUac, true)
+        XCTAssertEqual(info.activeDesktop, "Winlogon")
+    }
 }

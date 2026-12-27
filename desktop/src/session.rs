@@ -107,9 +107,21 @@ pub struct SharedState {
     pub service_state: ServiceInstallState,
     pub service_status: Option<ServiceStatusSnapshot>,
     pub service_busy: bool,
+    pub can_elevate: bool,
+    pub is_elevated: bool,
+    pub is_system: bool,
+    pub uac_secure_desktop_enabled: bool,
 }
 
 impl SharedState {
+    pub fn can_interact_with_uac(&self) -> bool {
+        crate::win_uac::compute_can_interact_with_uac(
+            self.is_system,
+            self.is_elevated,
+            self.uac_secure_desktop_enabled,
+        )
+    }
+
     pub fn new(config: DesktopConfig, os_perms: OsPermissionsGranted, displays: Vec<DisplayInfo>) -> Self {
         let pref_disp = config.preferences.display.default_display_id.trim();
         let active_display_id = if !pref_disp.is_empty() && displays.iter().any(|d| d.id == pref_disp) {
@@ -162,6 +174,10 @@ impl SharedState {
             service_state,
             service_status,
             service_busy: false,
+            can_elevate: crate::input::can_process_elevate(),
+            is_elevated: crate::input::is_process_elevated(),
+            is_system: crate::win_uac::is_running_as_system(),
+            uac_secure_desktop_enabled: crate::win_uac::is_uac_secure_desktop_enabled(),
         }
     }
 
@@ -2098,28 +2114,131 @@ async fn handle_decrypted_wire_msg(
             if ok {
                 *last_remote_activity_at = tokio::time::Instant::now();
                 let in_prefs = ctx.store.get().preferences.input;
-                let outcome = if action == "refresh_screen" {
+                if action == "refresh_screen" {
                     ctx.capture.request_keyframe();
-                    crate::input::ActionOutcome::ok("Forced keyframe screen refresh")
+                    let outcome = crate::input::ActionOutcome::ok("Forced keyframe screen refresh");
+                    let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
+                        action: action.clone(),
+                        ok: outcome.ok,
+                        message: outcome.message.clone(),
+                    });
+                    let mut st = ctx.state.lock().expect("state lock");
+                    st.push_log(outcome.message);
+                    drop(st);
+                    ctx.notify();
                 } else if let Err(blocked_msg) = check_special_action_policy(&action, &in_prefs) {
-                    crate::input::ActionOutcome::fail(blocked_msg)
-                } else {
-                    ctx.input.special_action(
+                    let msg = blocked_msg.to_string();
+                    let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
+                        action: action.clone(),
+                        ok: false,
+                        message: msg.clone(),
+                    });
+                    let mut st = ctx.state.lock().expect("state lock");
+                    st.push_log(msg);
+                    drop(st);
+                    ctx.notify();
+                } else if matches!(
+                    action.as_str(),
+                    "elevate_admin" | "elevate_service" | "elevate_service_unattended"
+                ) {
+                    match crate::input::prepare_remote_elevation(
                         &action,
                         code,
                         Some(server_url),
                         effective_psk,
-                    )
-                };
-                let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
-                    action: action.clone(),
-                    ok: outcome.ok,
-                    message: outcome.message.clone(),
-                });
-                let mut st = ctx.state.lock().expect("state lock");
-                st.push_log(outcome.message);
-                drop(st);
-                ctx.notify();
+                    ) {
+                        crate::input::PreparedRemoteElevation::Immediate(outcome) => {
+                            let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
+                                action: action.clone(),
+                                ok: outcome.ok,
+                                message: outcome.message.clone(),
+                            });
+                            let mut st = ctx.state.lock().expect("state lock");
+                            st.push_log(outcome.message);
+                            drop(st);
+                            ctx.notify();
+                        }
+                        crate::input::PreparedRemoteElevation::RunElevated {
+                            exe,
+                            args,
+                            wait_for_exit,
+                            use_runas_uac,
+                            can_elevate,
+                            initial_message,
+                        } => {
+                            let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
+                                action: action.clone(),
+                                ok: true,
+                                message: initial_message.clone(),
+                            });
+                            {
+                                let mut st = ctx.state.lock().expect("state lock");
+                                st.push_log(initial_message);
+                            }
+                            ctx.notify();
+
+                            let out_tx = e2ee_out_tx.clone();
+                            let ctx_elev = Arc::clone(ctx);
+                            let act_clone = action.clone();
+                            tokio::spawn(async move {
+                                let res = tokio::task::spawn_blocking(move || {
+                                    crate::input::execute_prepared_elevation(
+                                        &exe,
+                                        &args,
+                                        wait_for_exit,
+                                        use_runas_uac,
+                                    )
+                                })
+                                .await
+                                .unwrap_or_else(|e| {
+                                    crate::input::ElevationLaunchResult::Failed(e.to_string())
+                                });
+
+                                let follow_up = match res {
+                                    crate::input::ElevationLaunchResult::Launched => None,
+                                    crate::input::ElevationLaunchResult::Canceled => {
+                                        if !can_elevate {
+                                            Some("Administrator approval was not completed (Guest is a Standard Windows user without Admin credentials). Continuing in Standard User mode — Guest will handle Windows UAC prompts locally.".to_string())
+                                        } else {
+                                            Some("Windows UAC prompt was canceled by Guest. Continuing in current mode — Guest will handle Windows UAC prompts locally.".to_string())
+                                        }
+                                    }
+                                    crate::input::ElevationLaunchResult::Failed(detail) => {
+                                        Some(format!("Windows elevation did not complete ({detail}). Continuing in current mode — Guest will handle Windows UAC prompts locally."))
+                                    }
+                                };
+
+                                if let Some(msg) = follow_up {
+                                    let _ = out_tx.send(WireMessage::ActionNotice {
+                                        action: act_clone,
+                                        ok: false,
+                                        message: msg.clone(),
+                                    });
+                                    let mut st = ctx_elev.state.lock().expect("state lock");
+                                    st.push_log(msg);
+                                    drop(st);
+                                    ctx_elev.notify();
+                                }
+                            });
+                        }
+                    }
+                } else {
+                    let outcome = ctx.input.special_action(
+                        &action,
+                        code,
+                        Some(server_url),
+                        effective_psk,
+                    );
+                    let _ = e2ee_out_tx.send(WireMessage::ActionNotice {
+                        action: action.clone(),
+                        ok: outcome.ok,
+                        message: outcome.message.clone(),
+                    });
+                    let mut st = ctx.state.lock().expect("state lock");
+                    st.push_log(outcome.message);
+                    drop(st);
+                    ctx.notify();
+                }
             }
         }
         WireMessage::ChatMessage { message } if *e2ee_confirmed => {

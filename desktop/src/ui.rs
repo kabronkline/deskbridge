@@ -1,4 +1,4 @@
-use crate::autostart::{can_start_at_login, is_mas_sandboxed, is_msix_packaged};
+use crate::autostart::{can_start_at_login, is_mas_sandboxed};
 use crate::config::{ConfigPatch, DesktopConfig, DesktopPreferences, FileShareMount};
 use crate::errors::{format_diagnostic_report, AppError, ErrorRecoveryAction, ErrorSeverity};
 use crate::files::{is_unc_path, normalize_windows_path, validate_mount_path_input};
@@ -1182,8 +1182,6 @@ impl UiModel {
                             ui.label(RichText::new("Edition").color(TEXT_MUTED));
                             let edition = if is_mas_sandboxed() {
                                 "Mac App Store (Sandboxed)"
-                            } else if is_msix_packaged() {
-                                "Microsoft Store (MSIX)"
                             } else {
                                 "Direct Download"
                             };
@@ -1217,17 +1215,26 @@ impl UiModel {
                                         "Installed (Stopped)".to_string()
                                     }
                                     ServiceInstallState::NotInstalled => {
-                                        if is_service_supported() {
-                                            "Not installed (User mode only)".to_string()
-                                        } else {
-                                            "Not supported on MSIX Store build".to_string()
-                                        }
+                                        "Not installed (User mode only)".to_string()
                                     }
                                     ServiceInstallState::Unavailable => {
-                                        "Unavailable (MSIX / Sandbox)".to_string()
+                                        "Unavailable (No Service Control Manager access)".to_string()
                                     }
                                 };
                                 ui.label(RichText::new(svc_lbl).color(TEXT_SECONDARY));
+                                ui.end_row();
+
+                                ui.label(RichText::new("UAC Secure Desktop").color(TEXT_MUTED));
+                                let uac_lbl = if snap.is_system {
+                                    "Active (LocalSystem Service)"
+                                } else if snap.can_interact_with_uac() {
+                                    "Active (Admin, OS Secure Desktop Off)"
+                                } else if !snap.can_elevate {
+                                    "Inactive — Standard User (non-admin)"
+                                } else {
+                                    "Inactive — User mode (Admin account)"
+                                };
+                                ui.label(RichText::new(uac_lbl).color(TEXT_SECONDARY));
                                 ui.end_row();
                             }
 
@@ -1949,7 +1956,7 @@ impl UiModel {
             ui.add_space(10.0);
 
             if svc_supported {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let (lbl, bg, fg) = match snap.service_state {
                         ServiceInstallState::Running | ServiceInstallState::Starting => {
                             ("System Service: Running", EMERALD_SOFT, EMERALD_TEXT)
@@ -1960,6 +1967,18 @@ impl UiModel {
                         _ => ("System Service: Not Installed", BG_CONTROL, TEXT_MUTED),
                     };
                     badge(ui, lbl, bg, fg);
+
+                    let (acct_lbl, acct_bg, acct_fg) = if snap.is_system {
+                        ("LocalSystem · UAC Ready", EMERALD_SOFT, EMERALD_TEXT)
+                    } else if snap.is_elevated {
+                        ("Administrator (Elevated)", AMBER_SOFT, AMBER_TEXT)
+                    } else if snap.can_elevate {
+                        ("Administrator Account", BG_CONTROL, TEXT_SECONDARY)
+                    } else {
+                        ("Standard User (Non-Admin)", AMBER_SOFT, AMBER_TEXT)
+                    };
+                    badge(ui, acct_lbl, acct_bg, acct_fg);
+
                     if snap.service_busy {
                         ui.spinner();
                         ui.label(
@@ -1977,6 +1996,8 @@ impl UiModel {
                     } else {
                         let btn_text = if svc_installed {
                             "Start / Repair System Service (UAC)"
+                        } else if !snap.can_elevate {
+                            "Install System Service (Admin Login Required)"
                         } else {
                             "Install System Service (UAC)"
                         };
@@ -1986,9 +2007,14 @@ impl UiModel {
                     }
                 });
                 ui.add_space(4.0);
+                let svc_desc = if !svc_installed && !snap.can_elevate {
+                    "This Windows account is a Standard User (non-admin). Installing DeskBridgeService requires an Administrator username & password. \"User sign-in standby only\" below works without Administrator rights."
+                } else {
+                    "Installs DeskBridgeService (LocalSystem) so unattended support works before Windows sign-in, across lock screens, UAC prompts, and Ctrl+Alt+Del."
+                };
                 ui.add(
                     egui::Label::new(
-                        RichText::new("Installs DeskBridgeService (LocalSystem) so unattended support works before Windows sign-in, across lock screens, UAC prompts, and Ctrl+Alt+Del.")
+                        RichText::new(svc_desc)
                             .size(11.5)
                             .color(TEXT_MUTED),
                     )
@@ -1999,7 +2025,7 @@ impl UiModel {
                     !svc_installed,
                     egui::Checkbox::new(
                         &mut self.settings_unattended_draft,
-                        "User sign-in standby only (no UAC / works after user signs in)",
+                        "User sign-in standby only (no Admin required / works after user signs in)",
                     ),
                 );
             } else {
@@ -2780,48 +2806,100 @@ impl UiModel {
                             snap.service_state,
                             ServiceInstallState::NotInstalled | ServiceInstallState::Unavailable
                         );
-                        let mut svc_checked = svc_installed;
-                        ui.horizontal(|ui| {
-                            let resp = ui.add_enabled(
-                                !snap.service_busy,
-                                egui::Checkbox::new(
-                                    &mut svc_checked,
-                                    "Enable Unattended Access (Windows System Service — Pre-Login & UAC)",
-                                ),
-                            );
-                            if resp.changed() {
-                                if svc_checked {
-                                    let _ = cmd_tx.send(UiCommand::InstallWindowsService);
-                                } else {
-                                    let _ = cmd_tx.send(UiCommand::UninstallWindowsService);
-                                }
-                            }
-                            if snap.service_busy {
-                                ui.spinner();
-                                ui.label(
-                                    RichText::new("Waiting for UAC...")
-                                        .size(12.0)
-                                        .color(SKY),
+                        if svc_installed || snap.can_elevate {
+                            let mut svc_checked = svc_installed;
+                            ui.horizontal(|ui| {
+                                let resp = ui.add_enabled(
+                                    !snap.service_busy,
+                                    egui::Checkbox::new(
+                                        &mut svc_checked,
+                                        "Enable Unattended Access (Windows System Service — Pre-Login & UAC)",
+                                    ),
                                 );
-                            } else if matches!(
-                                snap.service_state,
-                                ServiceInstallState::Stopped | ServiceInstallState::Stopping
-                            ) {
-                                if secondary_btn(ui, "Start / Repair Service").clicked() {
-                                    let _ = cmd_tx.send(UiCommand::InstallWindowsService);
+                                if resp.changed() {
+                                    if svc_checked {
+                                        let _ = cmd_tx.send(UiCommand::InstallWindowsService);
+                                    } else {
+                                        let _ = cmd_tx.send(UiCommand::UninstallWindowsService);
+                                    }
                                 }
-                            }
-                        });
-                        ui.add_space(3.0);
-                        let hint = if svc_installed {
-                            "DeskBridgeService (LocalSystem) is registered for pre-login, lock screen, UAC prompts, and Ctrl+Alt+Del."
+                                if snap.service_busy {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new("Waiting for UAC...")
+                                            .size(12.0)
+                                            .color(SKY),
+                                    );
+                                } else if matches!(
+                                    snap.service_state,
+                                    ServiceInstallState::Stopped | ServiceInstallState::Stopping
+                                ) {
+                                    if secondary_btn(ui, "Start / Repair Service").clicked() {
+                                        let _ = cmd_tx.send(UiCommand::InstallWindowsService);
+                                    }
+                                }
+                            });
+                            ui.add_space(3.0);
+                            let hint = if svc_installed {
+                                "DeskBridgeService (LocalSystem) is registered for pre-login, lock screen, UAC prompts, and Ctrl+Alt+Del."
+                            } else {
+                                "Prompts Windows Administrator (UAC) approval to register DeskBridgeService so technicians can connect before login and control UAC prompts."
+                            };
+                            ui.add(
+                                egui::Label::new(RichText::new(hint).size(11.5).color(TEXT_MUTED))
+                                    .wrap(),
+                            );
                         } else {
-                            "Prompts Windows Administrator (UAC) approval to register DeskBridgeService so technicians can connect before login and control UAC prompts."
-                        };
-                        ui.add(
-                            egui::Label::new(RichText::new(hint).size(11.5).color(TEXT_MUTED))
-                                .wrap(),
-                        );
+                            card_frame(ui, BG_INSET, AMBER, |ui| {
+                                ui.horizontal(|ui| {
+                                    badge(ui, "Standard Windows User", AMBER_SOFT, AMBER_TEXT);
+                                });
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new("This Windows account does not have Administrator rights, so DeskBridge cannot install the Windows System Service automatically. Remote support and user sign-in standby work normally — you will simply click Yes/No on any Windows UAC prompts locally.")
+                                            .size(11.5)
+                                            .color(TEXT_SECONDARY),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            ui.add_space(6.0);
+                            let mut enabled = snap.config.unattended_enabled;
+                            if ui
+                                .checkbox(
+                                    &mut enabled,
+                                    "Enable Unattended Access & Start DeskBridge when I sign in (No Admin required)",
+                                )
+                                .changed()
+                            {
+                                let _ = cmd_tx.send(UiCommand::UpdateConfig(ConfigPatch {
+                                    unattended_enabled: Some(enabled),
+                                    ..Default::default()
+                                }));
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.add_enabled_ui(!snap.service_busy, |ui| {
+                                    if secondary_btn(
+                                        ui,
+                                        "Install System Service (Requires Admin Login)...",
+                                    )
+                                    .clicked()
+                                    {
+                                        let _ = cmd_tx.send(UiCommand::InstallWindowsService);
+                                    }
+                                });
+                                if snap.service_busy {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new("Waiting for Admin UAC...")
+                                            .size(12.0)
+                                            .color(SKY),
+                                    );
+                                }
+                            });
+                        }
                     } else {
                         let mut enabled = snap.config.unattended_enabled;
                         let label = if can_start_at_login() {
@@ -2834,17 +2912,6 @@ impl UiModel {
                                 unattended_enabled: Some(enabled),
                                 ..Default::default()
                             }));
-                        }
-                        if cfg!(target_os = "windows") && !can_start_at_login() {
-                            ui.add_space(3.0);
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new("Microsoft Store (MSIX) builds run in user mode only. Use the standard Windows Installer for pre-login Windows Service mode.")
-                                        .size(11.5)
-                                        .color(TEXT_MUTED),
-                                )
-                                .wrap(),
-                            );
                         }
                     }
                 });
@@ -3073,6 +3140,15 @@ impl UiModel {
                             if snap.input_locked {
                                 badge(ui, "INPUT LOCKED", AMBER_SOFT, AMBER_TEXT);
                             }
+                            if cfg!(target_os = "windows") {
+                                if snap.can_interact_with_uac() {
+                                    badge(ui, "UAC SECURE DESKTOP: ON", EMERALD_SOFT, EMERALD_TEXT);
+                                } else if !snap.can_elevate {
+                                    badge(ui, "STANDARD USER MODE", AMBER_SOFT, AMBER_TEXT);
+                                } else {
+                                    badge(ui, "USER MODE (NO UAC CONTROL)", BG_INSET, TEXT_MUTED);
+                                }
+                            }
 
                             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                                 if primary_btn(ui, "End Session", RED).clicked() {
@@ -3092,6 +3168,19 @@ impl UiModel {
                                 RichText::new("Screen sharing and remote control are paused. Click Resume whenever you are ready to continue.")
                                     .size(13.0)
                                     .color(AMBER_TEXT),
+                            );
+                        } else if cfg!(target_os = "windows") && !snap.can_interact_with_uac() {
+                            ui.add_space(6.0);
+                            let uac_hint = if !snap.can_elevate {
+                                "Running as a Standard Windows user — if Windows shows a UAC permission prompt, approve or decline it directly on your screen."
+                            } else {
+                                "Running in user mode — if Windows shows a UAC prompt, click it locally or let your technician request a one-time System Service upgrade."
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(uac_hint).size(12.0).color(TEXT_MUTED),
+                                )
+                                .wrap(),
                             );
                         }
                     },

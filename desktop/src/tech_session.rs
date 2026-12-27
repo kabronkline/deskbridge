@@ -440,6 +440,7 @@ pub struct TechState {
     pub remote_cursor: Option<RemoteCursorState>,
     pub active_error: Option<AppError>,
     pub last_notice: Option<String>,
+    pub last_notice_is_warning: bool,
 
     // AI Co-Pilot & MCP RPC Bridge (Live Session)
     pub ai_mode: AiCopilotMode,
@@ -525,6 +526,7 @@ impl Default for TechState {
             remote_cursor: None,
             active_error: None,
             last_notice: None,
+            last_notice_is_warning: false,
             ai_mode: AiCopilotMode::ApproveWrites,
             pending_ai_approvals: Vec::new(),
             ai_entries: Vec::new(),
@@ -1732,6 +1734,7 @@ pub fn spawn_tech_backend(
                         st.input_locked = false;
                         st.active_error = None;
                         st.last_notice = None;
+                        st.last_notice_is_warning = false;
                         st.ai_mode = default_ai_mode;
                         st.pending_ai_approvals.clear();
                         st.ai_entries.clear();
@@ -3445,6 +3448,7 @@ async fn run_tech_session(
                                     st.remote_cursor = None;
                                     st.transport_path = TransportPath::CloudflareRelay;
                                     st.last_notice = Some("Guest disconnected — waiting to reconnect".into());
+                                    st.last_notice_is_warning = true;
                                 }
                                 ctx.notify_state();
                                 let h = e2ee.create_hello();
@@ -4089,6 +4093,9 @@ fn handle_tech_decrypted_msg(
                     g.uac_prompt_active = Some(snapshot.uac_prompt_active);
                     g.active_desktop = Some(snapshot.active_desktop.clone());
                     g.can_interact_with_uac = Some(snapshot.can_interact_with_uac);
+                    g.is_system = Some(snapshot.is_system);
+                    g.is_elevated = Some(snapshot.is_elevated);
+                    g.service_state = Some(snapshot.service_state.clone());
                 }
                 st.desktop_state = Some(snapshot);
             }
@@ -4101,6 +4108,10 @@ fn handle_tech_decrypted_msg(
                     g.uac_prompt_active = Some(status.uac_prompt_active);
                     g.active_desktop = Some(status.active_desktop.clone());
                     g.can_interact_with_uac = Some(status.can_interact_with_uac);
+                    g.is_system = Some(status.is_system);
+                    g.is_elevated = Some(status.is_elevated);
+                    g.service_state = Some(status.service_state.clone());
+                    g.uac_secure_desktop_enabled = Some(status.uac_secure_desktop_enabled);
                 }
             }
             if let Some(tx) = rpc_waiters
@@ -4179,9 +4190,10 @@ fn handle_tech_decrypted_msg(
                 let _ = tx.send(result);
             }
         }
-        WireMessage::ActionNotice { message, .. } => {
+        WireMessage::ActionNotice { ok, message, .. } => {
             let mut st = ctx.state.lock().expect("tech state lock");
             st.last_notice = Some(message);
+            st.last_notice_is_warning = !ok;
             drop(st);
             ctx.notify_state();
         }

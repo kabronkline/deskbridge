@@ -62,6 +62,7 @@ public final class TechnicianSessionController: ObservableObject {
     @Published public var rttMs: Int?
     @Published public var fps: Int = 0
     @Published public var lastNotice: String?
+    @Published public var lastNoticeIsWarning = false
     @Published public var errorMessage: String?
 
     @Published public var currentFrameImage: UIImage?
@@ -465,8 +466,9 @@ public final class TechnicianSessionController: ObservableObject {
                     self?.frameNativeSize = nativeSize
                 }
             }
-        case .actionNotice(_, _, let message):
+        case .actionNotice(_, let ok, let message):
             lastNotice = message
+            lastNoticeIsWarning = !ok
         case .chatMessage(let message):
             chatMessages.append(message)
             if message.sender == "guest" {
@@ -476,6 +478,7 @@ public final class TechnicianSessionController: ObservableObject {
             mcpBridge.routeClipboard(text: text)
             UIPasteboard.general.string = text
             lastNotice = "Copied Guest clipboard to your device"
+            lastNoticeIsWarning = false
         case .fsListRes(let requestId, let result):
             if mcpBridge.routeFsList(requestId: requestId, result: result) { return }
             fsLoading = false
@@ -583,6 +586,10 @@ public final class TechnicianSessionController: ObservableObject {
             desktopState = snap
             guestInfo?.uacPromptActive = snap.uacPromptActive
             guestInfo?.canInteractWithUac = snap.canInteractWithUac
+            guestInfo?.isSystem = snap.isSystem
+            guestInfo?.isElevated = snap.isElevated
+            guestInfo?.serviceState = snap.serviceState
+            guestInfo?.activeDesktop = snap.activeDesktop
         case .uacStatusRes(let reqId, let status):
             _ = mcpBridge.routeUacStatus(requestId: reqId, status: status)
         case .uacRespondRes(let reqId, let result):
@@ -590,6 +597,7 @@ public final class TechnicianSessionController: ObservableObject {
             uacActionBusy = false
             let ok = result["ok"]?.boolValue ?? false
             lastNotice = ok ? "UAC \(result["action"]?.stringValue ?? "") sent" : (result["error"]?.stringValue ?? "UAC response failed")
+            lastNoticeIsWarning = !ok
         case .regReadRes(let reqId, let result), .regSearchRes(let reqId, let result),
              .regWriteRes(let reqId, let result), .regDeleteRes(let reqId, let result):
             _ = mcpBridge.routeRegResult(requestId: reqId, result: result)

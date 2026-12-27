@@ -226,8 +226,7 @@ impl AppError {
                 "Windows Service Setup Failed",
                 "DeskBridge could not install, update, or remove its Windows System Service.",
                 vec![
-                    "Make sure you approve the Windows UAC Administrator prompt.".into(),
-                    "Ensure you are using the standard DeskBridge Windows Installer or Portable EXE (not the Microsoft Store MSIX edition).".into(),
+                    "Ensure you have Administrator credentials available when prompted by Windows UAC.".into(),
                     "Share error code DB-5005 and C:\\ProgramData\\DeskBridge\\service-setup.log with support if needed.".into(),
                 ],
                 ErrorRecoveryAction::Dismiss,
@@ -272,6 +271,25 @@ impl AppError {
                 ],
                 ErrorRecoveryAction::Dismiss,
             ),
+        }
+    }
+
+    pub fn uac_canceled(can_elevate: bool) -> Self {
+        if can_elevate {
+            Self::by_code("DB-5004")
+        } else {
+            Self::new(
+                "DB-5004",
+                ErrorSeverity::Warning,
+                "Administrator Credentials Required",
+                "This Windows account is a Standard User (non-admin), so installing DeskBridgeService requires an Administrator username and password.",
+                vec![
+                    "DeskBridge works normally in Standard User mode — enable User Sign-In Unattended Standby without Administrator rights.".into(),
+                    "During a support session, respond to any Windows UAC prompts directly on your screen.".into(),
+                    "If an IT Administrator is available, click 'Install System Service (Admin Login)' to enter their credentials.".into(),
+                ],
+                ErrorRecoveryAction::Dismiss,
+            )
         }
     }
 
@@ -562,5 +580,21 @@ mod tests {
         assert!(report.contains("[DB-2001]"));
         assert!(report.contains("Session Code: 842-915"));
         assert!(!report.contains("SECRET_PSK_999"));
+    }
+
+    #[test]
+    fn uac_canceled_tailors_copy_for_standard_user() {
+        let admin_err = AppError::uac_canceled(true);
+        assert_eq!(admin_err.code, "DB-5004");
+        assert_eq!(admin_err.title, "Administrator Approval Canceled");
+
+        let std_err = AppError::uac_canceled(false);
+        assert_eq!(std_err.code, "DB-5004");
+        assert_eq!(std_err.title, "Administrator Credentials Required");
+        assert!(std_err.message.contains("Standard User"));
+        assert!(std_err
+            .steps
+            .iter()
+            .any(|s| s.contains("User Sign-In Unattended Standby")));
     }
 }
