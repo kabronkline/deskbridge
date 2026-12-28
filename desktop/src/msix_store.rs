@@ -91,14 +91,12 @@ where
 #[cfg(target_os = "windows")]
 mod os {
     use super::{MsStoreCustomerKeys, MsStoreProductInfo, MsStorePurchaseOutcome, MsStoreUiRequest};
-    use std::sync::mpsc;
     use windows::core::{Interface, HSTRING};
     use windows::Services::Store::{StoreContext, StorePurchaseStatus};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
     use windows::Win32::UI::Shell::IInitializeWithWindow;
     use windows_collections::IIterable;
-    use windows_future::Async;
 
     fn init_store_context(hwnd_raw: isize) -> Result<StoreContext, String> {
         // winit usually already initializes STA on the main UI thread; RPC_E_CHANGED_MODE / S_FALSE are benign.
