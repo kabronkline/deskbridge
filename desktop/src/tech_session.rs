@@ -104,6 +104,12 @@ pub struct TechBillingInfo {
     #[serde(default)]
     pub apple_app_account_token: Option<String>,
     #[serde(default)]
+    pub ms_store_pro_product_id: Option<String>,
+    #[serde(default)]
+    pub ms_store_account_token: Option<String>,
+    #[serde(default)]
+    pub ms_store_iap_configured: bool,
+    #[serde(default)]
     pub paypal_configured: bool,
     #[serde(default)]
     pub paypal_checkout_mode: Option<String>,
@@ -384,6 +390,8 @@ pub struct TechState {
     pub billing: Option<TechBillingInfo>,
     pub apple_product_price: Option<String>,
     pub apple_iap_busy: bool,
+    pub ms_store_product_price: Option<String>,
+    pub ms_store_iap_busy: bool,
     pub legal: Option<TechLegalInfo>,
     pub sessions: Vec<TechSessionSummary>,
     pub history_sessions: Vec<TechSessionSummary>,
@@ -476,6 +484,8 @@ impl Default for TechState {
             billing: None,
             apple_product_price: None,
             apple_iap_busy: false,
+            ms_store_product_price: None,
+            ms_store_iap_busy: false,
             legal: None,
             sessions: Vec::new(),
             history_sessions: Vec::new(),
@@ -769,6 +779,10 @@ pub enum TechCommand {
     LoadAppleProduct,
     PurchaseApplePro,
     RestoreApplePurchases,
+    LoadMsStoreProduct,
+    PurchaseMsStorePro,
+    RestoreMsStorePurchases,
+    RefreshMsStoreStatus,
     // Admin Dashboard
     LoadAdminOverview,
     LoadAdminUsers {
@@ -1212,12 +1226,21 @@ async fn fetch_account_snapshot(
         _ => Vec::new(),
     };
 
+    let should_load_ms_product;
     {
         let mut st = ctx.state.lock().expect("tech state lock");
         st.loading_account = false;
         st.authenticated = next_auth;
         st.profile = next_profile;
-        st.billing = console_billing.or(next_billing);
+        let resolved_billing = console_billing.or(next_billing);
+        should_load_ms_product = crate::autostart::is_msix_packaged()
+            && st.ms_store_product_price.is_none()
+            && resolved_billing
+                .as_ref()
+                .and_then(|b| b.ms_store_pro_product_id.as_deref())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+        st.billing = resolved_billing;
         st.legal = next_legal;
         st.sessions = sessions;
         st.history_next_cursor = next_cursor;
@@ -1232,7 +1255,159 @@ async fn fetch_account_snapshot(
             st.status_banner = Some(msg);
         }
     }
+    if should_load_ms_product {
+        let _ = ctx.cmd_tx.send(TechCommand::LoadMsStoreProduct);
+    }
     ctx.notify_state();
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MsStoreTicketsJson {
+    #[serde(default)]
+    purchase_service_ticket: String,
+    #[serde(default)]
+    collections_service_ticket: String,
+    #[serde(default)]
+    publisher_user_id: String,
+    #[serde(default)]
+    product_id: String,
+}
+
+fn extract_api_error_message(raw: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                "Unexpected server error".to_string()
+            } else {
+                trimmed.to_string()
+            }
+        })
+}
+
+fn begin_ms_store_iap(
+    ctx: &Arc<TechBackendContext>,
+    banner: &str,
+) -> Option<(String, String, EventLoopProxy<AppEvent>)> {
+    if !crate::autostart::is_msix_packaged() {
+        return None;
+    }
+    let cfg = ctx.store.get();
+    let token = cfg.technician_token.trim().to_string();
+    if token.is_empty() {
+        return None;
+    }
+    let Some(proxy) = ctx.proxy.clone() else {
+        ctx.state.lock().expect("tech state lock").status_banner =
+            Some("Desktop UI event loop is unavailable for Microsoft Store checkout.".into());
+        ctx.notify_state();
+        return None;
+    };
+    {
+        let mut st = ctx.state.lock().expect("tech state lock");
+        if st.ms_store_iap_busy {
+            return None;
+        }
+        let configured = st
+            .billing
+            .as_ref()
+            .map(|b| {
+                b.ms_store_iap_configured
+                    && b.ms_store_pro_product_id
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if !configured {
+            st.status_banner = Some(
+                "Microsoft Store in-app billing is not enabled on this server yet.".into(),
+            );
+            drop(st);
+            ctx.notify_state();
+            return None;
+        }
+        st.ms_store_iap_busy = true;
+        st.status_banner = Some(banner.to_string());
+    }
+    ctx.notify_state();
+    Some((cfg.server_url.trim_end_matches('/').to_string(), token, proxy))
+}
+
+async fn fetch_ms_store_tickets(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+) -> Result<MsStoreTicketsJson, String> {
+    let resp = client
+        .post(format!("{base}/api/billing/microsoft/ticket"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .map_err(|e| format!("Network error requesting Microsoft Store ticket: {e}"))?;
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(extract_api_error_message(&body));
+    }
+    let tickets = resp
+        .json::<MsStoreTicketsJson>()
+        .await
+        .map_err(|e| format!("Invalid Microsoft Store ticket response: {e}"))?;
+    if tickets.product_id.trim().is_empty() || tickets.publisher_user_id.trim().is_empty() {
+        return Err("Server returned incomplete Microsoft Store ticket metadata.".into());
+    }
+    Ok(tickets)
+}
+
+async fn verify_ms_store_keys_with_server(
+    ctx: &Arc<TechBackendContext>,
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    purchase_id_key: Option<String>,
+    collections_id_key: Option<String>,
+    success_banner: &str,
+    error_prefix: &str,
+) {
+    match client
+        .post(format!("{base}/api/billing/microsoft/verify"))
+        .bearer_auth(token)
+        .json(&serde_json::json!({
+            "purchaseIdKey": purchase_id_key,
+            "collectionsIdKey": collections_id_key,
+        }))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => {
+            if let Ok(v) = r.json::<serde_json::Value>().await {
+                if let Some(b_val) = v.get("billing") {
+                    if let Ok(parsed) = serde_json::from_value::<TechBillingInfo>(b_val.clone()) {
+                        ctx.state.lock().expect("tech state lock").billing = Some(parsed);
+                    }
+                }
+            }
+            ctx.state.lock().expect("tech state lock").status_banner =
+                Some(success_banner.to_string());
+        }
+        Ok(r) => {
+            let txt = r.text().await.unwrap_or_default();
+            ctx.state.lock().expect("tech state lock").status_banner =
+                Some(format!("{error_prefix}: {}", extract_api_error_message(&txt)));
+        }
+        Err(e) => {
+            ctx.state.lock().expect("tech state lock").status_banner =
+                Some(format!("{error_prefix}: network error ({e})"));
+        }
+    }
 }
 
 async fn fetch_sessions_only(ctx: &Arc<TechBackendContext>, client: &reqwest::Client) {
@@ -2374,9 +2549,9 @@ pub fn spawn_tech_backend(
                 }
 
                 TechCommand::StartProUpgrade => {
-                    if crate::autostart::is_mas_sandboxed() {
+                    if crate::autostart::is_store_packaged() {
                         ctx.state.lock().expect("tech state lock").status_banner = Some(
-                            "Plan management is unavailable inside the Mac App Store edition. Manage your plan from your DeskBridge account dashboard.".into(),
+                            "Web checkout is unavailable inside App Store editions. Use the in-app Store subscription controls or manage your plan from your Store account.".into(),
                         );
                         ctx.notify_state();
                         continue;
@@ -2437,9 +2612,9 @@ pub fn spawn_tech_backend(
                 }
 
                 TechCommand::OpenBillingPortal => {
-                    if crate::autostart::is_mas_sandboxed() {
+                    if crate::autostart::is_store_packaged() {
                         ctx.state.lock().expect("tech state lock").status_banner = Some(
-                            "Manage your plan from your DeskBridge account dashboard or Apple Account Settings.".into(),
+                            "External billing portal is unavailable inside App Store editions. Manage your plan in your Store account settings.".into(),
                         );
                         ctx.notify_state();
                         continue;
@@ -2676,6 +2851,227 @@ pub fn spawn_tech_backend(
                         }
                     }
                     ctx.state.lock().expect("tech state lock").apple_iap_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::LoadMsStoreProduct => {
+                    if !crate::autostart::is_msix_packaged() {
+                        continue;
+                    }
+                    let Some(proxy) = ctx.proxy.clone() else {
+                        continue;
+                    };
+                    let product_id = ctx
+                        .state
+                        .lock()
+                        .expect("tech state lock")
+                        .billing
+                        .as_ref()
+                        .and_then(|b| b.ms_store_pro_product_id.clone())
+                        .unwrap_or_default();
+                    if product_id.trim().is_empty() {
+                        continue;
+                    }
+                    if let Ok(Ok(info)) = tokio::task::spawn_blocking(move || {
+                        crate::msix_store::send_ui_request(
+                            &proxy,
+                            std::time::Duration::from_secs(20),
+                            |reply| crate::msix_store::MsStoreUiRequest::FetchProduct {
+                                product_id,
+                                reply,
+                            },
+                        )
+                    })
+                    .await
+                    {
+                        if info.found && !info.display_price.trim().is_empty() {
+                            ctx.state
+                                .lock()
+                                .expect("tech state lock")
+                                .ms_store_product_price = Some(info.display_price);
+                            ctx.notify_state();
+                        }
+                    }
+                }
+
+                TechCommand::PurchaseMsStorePro => {
+                    let Some((base, token, proxy)) = begin_ms_store_iap(
+                        &ctx,
+                        "Preparing Microsoft Store subscription prompt...",
+                    ) else {
+                        continue;
+                    };
+
+                    match fetch_ms_store_tickets(&client, &base, &token).await {
+                        Ok(tickets) => {
+                            let res = tokio::task::spawn_blocking(move || {
+                                crate::msix_store::send_ui_request(
+                                    &proxy,
+                                    std::time::Duration::from_secs(180),
+                                    |reply| crate::msix_store::MsStoreUiRequest::PurchaseAndFetchKeys {
+                                        product_id: tickets.product_id,
+                                        purchase_ticket: tickets.purchase_service_ticket,
+                                        collections_ticket: tickets.collections_service_ticket,
+                                        publisher_user_id: tickets.publisher_user_id,
+                                        reply,
+                                    },
+                                )
+                            })
+                            .await;
+
+                            match res {
+                                Ok(Ok(outcome))
+                                    if outcome.status == "purchased"
+                                        || outcome.status == "already_purchased" =>
+                                {
+                                    if outcome.purchase_id_key.is_some()
+                                        || outcome.collections_id_key.is_some()
+                                    {
+                                        verify_ms_store_keys_with_server(
+                                            &ctx,
+                                            &client,
+                                            &base,
+                                            &token,
+                                            outcome.purchase_id_key,
+                                            outcome.collections_id_key,
+                                            "DeskBridge Pro is now active via Microsoft Store!",
+                                            "Purchase succeeded, but server sync failed (click Restore Purchases to retry)",
+                                        )
+                                        .await;
+                                    } else {
+                                        ctx.state.lock().expect("tech state lock").status_banner =
+                                            Some(outcome.error.unwrap_or_else(|| {
+                                                "Purchase succeeded, but Microsoft Store ID keys were unavailable. Click Restore Purchases to retry.".into()
+                                            }));
+                                    }
+                                }
+                                Ok(Ok(outcome)) if outcome.status == "cancelled" => {
+                                    ctx.state.lock().expect("tech state lock").status_banner = None;
+                                }
+                                Ok(Ok(outcome)) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(outcome.error.unwrap_or_else(|| {
+                                            "Unable to complete Microsoft Store purchase.".into()
+                                        }));
+                                }
+                                Ok(Err(e)) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(e);
+                                }
+                                Err(e) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(format!("Microsoft Store purchase error: {e}"));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner = Some(e);
+                        }
+                    }
+
+                    ctx.state.lock().expect("tech state lock").ms_store_iap_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::RestoreMsStorePurchases => {
+                    let Some((base, token, proxy)) =
+                        begin_ms_store_iap(&ctx, "Checking Microsoft Store entitlements...")
+                    else {
+                        continue;
+                    };
+
+                    match fetch_ms_store_tickets(&client, &base, &token).await {
+                        Ok(tickets) => {
+                            let res = tokio::task::spawn_blocking(move || {
+                                crate::msix_store::send_ui_request(
+                                    &proxy,
+                                    std::time::Duration::from_secs(60),
+                                    |reply| crate::msix_store::MsStoreUiRequest::FetchKeys {
+                                        purchase_ticket: tickets.purchase_service_ticket,
+                                        collections_ticket: tickets.collections_service_ticket,
+                                        publisher_user_id: tickets.publisher_user_id,
+                                        reply,
+                                    },
+                                )
+                            })
+                            .await;
+
+                            match res {
+                                Ok(Ok(keys)) if keys.ok => {
+                                    verify_ms_store_keys_with_server(
+                                        &ctx,
+                                        &client,
+                                        &base,
+                                        &token,
+                                        keys.purchase_id_key,
+                                        keys.collections_id_key,
+                                        "Your Microsoft Store DeskBridge Pro subscription has been restored.",
+                                        "Failed verifying Microsoft Store entitlement",
+                                    )
+                                    .await;
+                                }
+                                Ok(Ok(keys)) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(keys.error.unwrap_or_else(|| {
+                                            "No active Microsoft Store DeskBridge Pro entitlement found.".into()
+                                        }));
+                                }
+                                Ok(Err(e)) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(e);
+                                }
+                                Err(e) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(format!("Microsoft Store restore error: {e}"));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner = Some(e);
+                        }
+                    }
+
+                    ctx.state.lock().expect("tech state lock").ms_store_iap_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::RefreshMsStoreStatus => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    match client
+                        .post(format!("{base}/api/billing/microsoft/refresh"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({}))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(v) = r.json::<serde_json::Value>().await {
+                                if let Some(b_val) = v.get("billing") {
+                                    if let Ok(parsed) =
+                                        serde_json::from_value::<TechBillingInfo>(b_val.clone())
+                                    {
+                                        ctx.state.lock().expect("tech state lock").billing =
+                                            Some(parsed);
+                                    }
+                                }
+                            }
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some("Synced Microsoft Store subscription status.".into());
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Network error syncing Microsoft Store status: {e}"));
+                        }
+                    }
                     ctx.notify_state();
                 }
 

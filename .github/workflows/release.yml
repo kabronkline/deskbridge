@@ -15,6 +15,11 @@ on:
         type: boolean
         required: false
         default: true
+      publish_ms_store:
+        description: 'Submit MSIX to Microsoft Store when PARTNER_CENTER_* secrets are set'
+        type: boolean
+        required: false
+        default: true
       publish_mac_app_store:
         description: 'Validate & upload Universal2 .pkg to Mac App Store (App Store Connect) when MAS_* secrets are set'
         type: boolean
@@ -611,6 +616,25 @@ jobs:
             }
           }
 
+      - name: Build Windows Microsoft Store MSIX package
+        shell: bash
+        env:
+          MS_STORE_IDENTITY_NAME: ${{ secrets.MS_STORE_IDENTITY_NAME }}
+          MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          node desktop/scripts/build-msix.mjs --skip-build --exe=desktop/target/x86_64-pc-windows-msvc/release/DeskBridge.exe
+
+      - name: Upload Microsoft Store MSIX artifact (kept separate from public release)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-msix-store-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          path: |
+            desktop/release/*.msix
+            desktop/release/*.msixupload
+          if-no-files-found: ignore
+
       - name: Stage Windows release binaries onto draft GitHub Release
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish_release == true }}
         shell: bash
@@ -621,6 +645,41 @@ jobs:
           gh release upload "$RELEASE_TAG" desktop/release/*.exe \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+
+      - name: Setup Microsoft Store Developer CLI
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish_release == true && inputs.publish_ms_store == true) }}
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish MSIX to Microsoft Store (when Partner Center Entra ID secrets configured)
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.publish_release == true && inputs.publish_ms_store == true) }}
+        shell: pwsh
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          MS_STORE_APP_ID: ${{ secrets.MS_STORE_APP_ID }}
+        run: |
+          $missing = @($env:PARTNER_CENTER_TENANT_ID, $env:PARTNER_CENTER_SELLER_ID, $env:PARTNER_CENTER_CLIENT_ID, $env:PARTNER_CENTER_CLIENT_SECRET | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0
+          if ($missing) {
+            Write-Host "Partner Center Entra ID secrets not configured; skipping automated Microsoft Store publish. Download the windows-msix-store artifact to upload manually."
+            exit 0
+          }
+          $appId = if (-not [string]::IsNullOrWhiteSpace($env:MS_STORE_APP_ID)) { $env:MS_STORE_APP_ID } else { "9PJJD5JRWV81" }
+          $msixUpload = Get-ChildItem "desktop/release/*.msixupload" | Select-Object -First 1
+          if (-not $msixUpload) {
+            Write-Error "No .msixupload package found in desktop/release"
+            exit 1
+          }
+          msstore reconfigure `
+            --tenantId $env:PARTNER_CENTER_TENANT_ID `
+            --sellerId $env:PARTNER_CENTER_SELLER_ID `
+            --clientId $env:PARTNER_CENTER_CLIENT_ID `
+            --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Publishing $($msixUpload.FullName) to Microsoft Store app $appId..."
+          msstore publish $msixUpload.FullName --appId $appId --replacePackages --uploadTimeout 600
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   publish-release:
     needs: [build-mac, build-win]

@@ -1,4 +1,4 @@
-use crate::autostart::{can_start_at_login, is_mas_sandboxed};
+use crate::autostart::{can_start_at_login, is_mas_sandboxed, is_msix_packaged};
 use crate::config::{ConfigPatch, DesktopConfig, DesktopPreferences, FileShareMount};
 use crate::errors::{format_diagnostic_report, AppError, ErrorRecoveryAction, ErrorSeverity};
 use crate::files::{is_unc_path, normalize_windows_path, validate_mount_path_input};
@@ -1182,6 +1182,8 @@ impl UiModel {
                             ui.label(RichText::new("Edition").color(TEXT_MUTED));
                             let edition = if is_mas_sandboxed() {
                                 "Mac App Store (Sandboxed)"
+                            } else if is_msix_packaged() {
+                                "Microsoft Store (MSIX)"
                             } else {
                                 "Direct Download"
                             };
@@ -1215,10 +1217,19 @@ impl UiModel {
                                         "Installed (Stopped)".to_string()
                                     }
                                     ServiceInstallState::NotInstalled => {
-                                        "Not installed (User mode only)".to_string()
+                                        if is_service_supported() {
+                                            "Not installed (User mode only)".to_string()
+                                        } else {
+                                            "Not supported on MSIX Store build".to_string()
+                                        }
                                     }
                                     ServiceInstallState::Unavailable => {
-                                        "Unavailable (No Service Control Manager access)".to_string()
+                                        if is_msix_packaged() {
+                                            "Unavailable (MSIX / Sandbox)".to_string()
+                                        } else {
+                                            "Unavailable (No Service Control Manager access)"
+                                                .to_string()
+                                        }
                                     }
                                 };
                                 ui.label(RichText::new(svc_lbl).color(TEXT_SECONDARY));
@@ -2912,6 +2923,17 @@ impl UiModel {
                                 unattended_enabled: Some(enabled),
                                 ..Default::default()
                             }));
+                        }
+                        if cfg!(target_os = "windows") && !can_start_at_login() {
+                            ui.add_space(3.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new("Microsoft Store (MSIX) builds run in user mode only. Use the standard Windows Installer for pre-login Windows Service mode.")
+                                        .size(11.5)
+                                        .color(TEXT_MUTED),
+                                )
+                                .wrap(),
+                            );
                         }
                     }
                 });

@@ -106,5 +106,35 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         XCTAssertEqual(status.stripeConfigured, true)
         XCTAssertEqual(status.stripeManagedPayments, true)
         XCTAssertEqual(status.receipts?.first?.provider, "apple")
+
+        let msJson = """
+        {
+          "email": "win@example.com",
+          "plan": "pro",
+          "isAdmin": false,
+          "unlimited": true,
+          "monthKey": "2026-12",
+          "sessionsUsedThisMonth": 0,
+          "monthlyFreeLimit": 10,
+          "sessionsRemaining": null,
+          "proExpiresAt": 1829850000000,
+          "annualPriceUsd": 10.0,
+          "billingProvider": "microsoft",
+          "subscriptionStatus": "active",
+          "cancelAtPeriodEnd": false,
+          "receipts": [
+            {
+              "orderId": "ms_rec_1",
+              "amount": "10.00",
+              "currency": "USD",
+              "paidAt": 1798314000000,
+              "provider": "microsoft"
+            }
+          ]
+        }
+        """
+        let msStatus = try JSONDecoder().decode(TechnicianBillingStatus.self, from: Data(msJson.utf8))
+        XCTAssertEqual(msStatus.billingProvider, "microsoft")
+        XCTAssertEqual(msStatus.receipts?.first?.provider, "microsoft")
     }
 }

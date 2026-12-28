@@ -24,7 +24,7 @@ pub enum ServiceAction {
 }
 
 pub fn is_service_supported() -> bool {
-    cfg!(target_os = "windows")
+    cfg!(target_os = "windows") && !crate::autostart::is_msix_packaged()
 }
 
 pub fn service_setup_log_path() -> std::path::PathBuf {
@@ -59,6 +59,11 @@ pub fn request_elevated_service_action(
 ) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
+        if !is_service_supported() {
+            return Err(AppError::by_code("DB-5005").with_technical(
+                "Windows System Service is only available in the standard Windows Desktop build (not MSIX).",
+            ));
+        }
         os::request_elevated_service_action(action, seed_json)
     }
     #[cfg(not(target_os = "windows"))]
@@ -1549,7 +1554,11 @@ mod tests {
         let state = query_service_state();
         #[cfg(target_os = "windows")]
         {
-            assert_ne!(state, ServiceInstallState::Starting);
+            if crate::autostart::is_msix_packaged() {
+                assert_eq!(state, ServiceInstallState::Unavailable);
+            } else {
+                assert_ne!(state, ServiceInstallState::Starting);
+            }
         }
         #[cfg(not(target_os = "windows"))]
         {

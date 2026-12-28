@@ -227,6 +227,7 @@ impl AppError {
                 "DeskBridge could not install, update, or remove its Windows System Service.",
                 vec![
                     "Ensure you have Administrator credentials available when prompted by Windows UAC.".into(),
+                    "Ensure you are using the standard DeskBridge Windows Installer or Portable EXE (not the Microsoft Store MSIX edition).".into(),
                     "Share error code DB-5005 and C:\\ProgramData\\DeskBridge\\service-setup.log with support if needed.".into(),
                 ],
                 ErrorRecoveryAction::Dismiss,

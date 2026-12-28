@@ -1,5 +1,16 @@
-#[cfg(target_os = "macos")]
 use std::env;
+
+pub fn is_msix_packaged() -> bool {
+    #[cfg(target_os = "windows")]
+    if os::is_msix_packaged() {
+        return true;
+    }
+    if let Ok(exe) = env::current_exe() {
+        let lower = exe.to_string_lossy().to_ascii_lowercase();
+        return lower.contains("\\windowsapps\\") || lower.contains("/windowsapps/");
+    }
+    false
+}
 
 pub fn is_mas_sandboxed() -> bool {
     #[cfg(target_os = "macos")]
@@ -29,7 +40,7 @@ pub fn is_mas_sandboxed() -> bool {
 }
 
 pub fn is_store_packaged() -> bool {
-    is_mas_sandboxed()
+    is_msix_packaged() || is_mas_sandboxed()
 }
 
 pub fn is_installed_build() -> bool {
@@ -62,7 +73,7 @@ pub fn sync_login_item(enabled: bool) {
 }
 
 pub fn register_windows_associations() {
-    if no_register_override() {
+    if is_msix_packaged() || no_register_override() {
         return;
     }
     os::register_associations();
@@ -75,11 +86,30 @@ mod os {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
     use std::ptr;
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
-        REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW, RegOpenKeyExW,
+        RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_ENUMERATE_SUB_KEYS,
+        KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
+
+    pub fn is_msix_packaged() -> bool {
+        unsafe {
+            let Ok(k32) = GetModuleHandleW(w!("kernel32.dll")) else {
+                return false;
+            };
+            let Some(proc) = GetProcAddress(k32, s!("GetCurrentPackageFullName")) else {
+                return false;
+            };
+            type FnGetCurrentPackageFullName = unsafe extern "system" fn(*mut u32, *mut u16) -> i32;
+            let func: FnGetCurrentPackageFullName = std::mem::transmute(proc);
+            let mut len: u32 = 0;
+            let rc = func(&mut len, ptr::null_mut());
+            // ERROR_SUCCESS (0) or ERROR_INSUFFICIENT_BUFFER (122) means packaged; APPMODEL_ERROR_NO_PACKAGE (15700) means unpackaged.
+            rc == 0 || rc == 122
+        }
+    }
 
     fn read_reg_sz(subkey: &str, value_name: &str) -> Option<String> {
         let subkey_w = to_wide(subkey);
@@ -164,6 +194,56 @@ mod os {
             .eq_ignore_ascii_case(&inst_canon.to_string_lossy())
     }
 
+    fn is_msix_package_installed() -> bool {
+        let subkey_w = to_wide(
+            "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages",
+        );
+        let mut hkey: HKEY = ptr::null_mut();
+        let rc = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                KEY_ENUMERATE_SUB_KEYS,
+                &mut hkey,
+            )
+        };
+        if rc != 0 || hkey.is_null() {
+            return false;
+        }
+        let mut idx = 0u32;
+        let mut found = false;
+        let mut name_buf = [0u16; 256];
+        loop {
+            let mut name_len = name_buf.len() as u32;
+            let er = unsafe {
+                RegEnumKeyExW(
+                    hkey,
+                    idx,
+                    name_buf.as_mut_ptr(),
+                    &mut name_len,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            };
+            if er != 0 {
+                break;
+            }
+            let s = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            if s.to_ascii_lowercase().starts_with("kabronkline.deskbridgesupport_") {
+                found = true;
+                break;
+            }
+            idx += 1;
+        }
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        found
+    }
+
     fn should_yield_to_installed_build() -> bool {
         if let Some(install_dir) = installed_dir_from_registry() {
             let installed_exe = Path::new(&install_dir).join("DeskBridge.exe");
@@ -171,7 +251,7 @@ mod os {
                 return true;
             }
         }
-        false
+        !super::is_msix_packaged() && is_msix_package_installed()
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -353,7 +433,7 @@ mod tests {
     #[test]
     fn store_packaged_and_login_item_consistency() {
         let store = is_store_packaged();
-        assert_eq!(store, is_mas_sandboxed());
+        assert_eq!(store, is_msix_packaged() || is_mas_sandboxed());
         assert_eq!(can_start_at_login(), !store);
     }
 }

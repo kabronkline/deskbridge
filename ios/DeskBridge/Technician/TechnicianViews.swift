@@ -709,13 +709,15 @@ private struct TechAccountTab: View {
                         if let provider = b.billingProvider, !provider.isEmpty {
                             let label: String = provider == "apple"
                                 ? "Apple App Store"
-                                : provider == "stripe"
-                                    ? "Stripe"
-                                    : provider == "paypal"
-                                        ? "PayPal"
-                                        : provider == "admin"
-                                            ? "Admin"
-                                            : provider.capitalized
+                                : provider == "microsoft"
+                                    ? "Microsoft Store"
+                                    : provider == "stripe"
+                                        ? "Stripe"
+                                        : provider == "paypal"
+                                            ? "PayPal"
+                                            : provider == "admin"
+                                                ? "Admin"
+                                                : provider.capitalized
                             LabeledContent("Managed By", value: label)
                         }
                         if b.unlimited {
@@ -733,6 +735,10 @@ private struct TechAccountTab: View {
                                 } label: {
                                     Label("Manage Subscription", systemImage: "gearshape")
                                 }
+                            } else if b.billingProvider == "microsoft" {
+                                Text("Subscribed via Microsoft Store on Windows. Manage your subscription in Microsoft Store or your Microsoft account; Pro access syncs here automatically.")
+                                    .font(.caption)
+                                    .foregroundColor(DBTheme.textSecondary)
                             } else if b.billingProvider == "stripe" {
                                 Text("Subscribed via Web / Stripe. Manage your subscription and invoices at support.kabronkline.com.")
                                     .font(.caption)

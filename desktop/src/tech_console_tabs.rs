@@ -917,6 +917,7 @@ pub fn render_billing_settings_tab(
             let provider_tag = match b.billing_provider.as_deref() {
                 Some("stripe") => " · Stripe",
                 Some("apple") => " · Apple App Store",
+                Some("microsoft") => " · Microsoft Store",
                 Some("paypal") => " · PayPal",
                 _ => "",
             };
@@ -997,6 +998,74 @@ pub fn render_billing_settings_tab(
                             let _ = open::that("https://support.kabronkline.com/privacy");
                         }
                     });
+                } else if crate::autostart::is_msix_packaged() {
+                    let price_lbl = tech_snap
+                        .ms_store_product_price
+                        .clone()
+                        .unwrap_or_else(|| format!("${:.2}", b.annual_price_usd));
+                    if b.ms_store_iap_configured
+                        && b.ms_store_pro_product_id
+                            .as_deref()
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false)
+                    {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_enabled_ui(!tech_snap.ms_store_iap_busy, |ui| {
+                                if primary_btn(
+                                    ui,
+                                    &format!("Subscribe to Pro ({price_lbl}/yr via Microsoft Store)"),
+                                    EMERALD,
+                                )
+                                .clicked()
+                                {
+                                    let _ = tech_tx.send(TechCommand::PurchaseMsStorePro);
+                                }
+                                if secondary_btn(ui, "Restore Purchases").clicked() {
+                                    let _ = tech_tx.send(TechCommand::RestoreMsStorePurchases);
+                                }
+                            });
+                            if secondary_btn(ui, "Refresh Status").clicked() {
+                                let _ = tech_tx.send(TechCommand::RefreshAccount);
+                                let _ = tech_tx.send(TechCommand::LoadMsStoreProduct);
+                            }
+                        });
+                        if tech_snap.ms_store_iap_busy {
+                            ui.add_space(4.0);
+                            ui.spinner();
+                        }
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            if secondary_btn(ui, "Refresh Status").clicked() {
+                                let _ = tech_tx.send(TechCommand::RefreshAccount);
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("In-app Microsoft Store checkout will appear once Store add-on billing is enabled on the server.")
+                                    .size(11.5)
+                                    .color(TEXT_MUTED),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("Microsoft Store edition: annual Pro subscriptions are billed through your Microsoft account and unlock DeskBridge Pro across Windows, macOS, iOS, and Web.")
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.link("Terms of Use").clicked() {
+                            let _ = open::that("https://support.kabronkline.com/terms");
+                        }
+                        if ui.link("Privacy Policy").clicked() {
+                            let _ = open::that("https://support.kabronkline.com/privacy");
+                        }
+                    });
                 } else {
                     let btn_label = if b.stripe_configured {
                         format!("Subscribe to Pro (${:.0}/yr via Stripe)", b.annual_price_usd)
@@ -1031,7 +1100,27 @@ pub fn render_billing_settings_tab(
                             let _ = tech_tx.send(TechCommand::RefreshAccount);
                         }
                     });
-                } else if !crate::autostart::is_mas_sandboxed() && b.stripe_customer_portal_available {
+                } else if b.billing_provider.as_deref() == Some("microsoft") {
+                    ui.horizontal_wrapped(|ui| {
+                        if crate::autostart::is_msix_packaged() {
+                            if primary_btn(ui, "Manage Subscription", SKY).clicked() {
+                                let _ = open::that("https://account.microsoft.com/services");
+                            }
+                            if secondary_btn(ui, "Sync Store Status").clicked() {
+                                let _ = tech_tx.send(TechCommand::RefreshMsStoreStatus);
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new("Managed via Microsoft Store — update or cancel in Microsoft Store / Microsoft Account Subscriptions.")
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        }
+                        if secondary_btn(ui, "Refresh Status").clicked() {
+                            let _ = tech_tx.send(TechCommand::RefreshAccount);
+                        }
+                    });
+                } else if !crate::autostart::is_store_packaged() && b.stripe_customer_portal_available {
                     ui.horizontal_wrapped(|ui| {
                         if primary_btn(ui, "Manage Subscription & Invoices", SKY).clicked() {
                             let _ = tech_tx.send(TechCommand::OpenBillingPortal);
@@ -1049,6 +1138,7 @@ pub fn render_billing_settings_tab(
                     let src = match r.provider.as_deref() {
                         Some("stripe") => "[Stripe] ",
                         Some("apple") => "[Apple] ",
+                        Some("microsoft") => "[Microsoft] ",
                         Some("paypal") => "[PayPal] ",
                         Some("admin") => "[Admin] ",
                         _ => "",
