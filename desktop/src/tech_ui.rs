@@ -416,13 +416,19 @@ pub fn render_technician_console(
             ui.add_space(4.0);
             ui.add(
                 egui::Label::new(
-                    RichText::new("Sign in with Google or Microsoft to create support sessions, wake unattended computers, and view & control remote desktops directly inside DeskBridge.")
+                    RichText::new("Sign in or create a dedicated DeskBridge Account — or sign in with Apple, Google, or Microsoft — to create support sessions, wake unattended computers, and view & control remote desktops directly inside DeskBridge.")
                         .color(TEXT_MUTED),
                 )
                 .wrap(),
             );
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
+                if primary_btn(ui, "Sign in / Create Account", EMERALD).clicked() {
+                    let nonce = crate::legal::generate_nonce_hex();
+                    state.pending_auth_state = Some((nonce.clone(), Instant::now()));
+                    let auth_url = format!("{base_url}/login/account?desktop=1&desktop_state={nonce}");
+                    let _ = open::that(&auth_url);
+                }
                 if primary_btn(ui, "Sign in with Apple", Color32::from_rgb(30, 34, 42)).clicked() {
                     let nonce = crate::legal::generate_nonce_hex();
                     state.pending_auth_state = Some((nonce.clone(), Instant::now()));
