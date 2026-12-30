@@ -1,4 +1,7 @@
 use crate::protocol::IceServerConfig;
+use crate::turn_client::{
+    allocate_turn_relays, TurnAllocationHandle, TurnInboundPacket, TurnOutboundPacket,
+};
 use rand::Rng;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket as StdUdpSocket};
@@ -25,6 +28,7 @@ pub const DC_REASSEMBLY_TTL: Duration = Duration::from_secs(5);
 pub const DC_MAX_INFLIGHT: usize = 16;
 
 const ICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const P2P_STARTUP_WS_GRACE: Duration = Duration::from_millis(2500);
 const STUN_GATHER_TIMEOUT: Duration = Duration::from_millis(800);
 const STUN_MAGIC_COOKIE: u32 = 0x2112_A442;
 const MEDIA_MAX_BUFFERED_BYTES: usize = 512 * 1024;
@@ -76,6 +80,7 @@ pub struct P2pHandle {
     media_tx: mpsc::Sender<String>,
     ctl_ready: Arc<AtomicBool>,
     media_ready: Arc<AtomicBool>,
+    started_at: Instant,
 }
 
 impl P2pHandle {
@@ -85,6 +90,10 @@ impl P2pHandle {
 
     pub fn is_media_ready(&self) -> bool {
         self.media_ready.load(Ordering::Acquire)
+    }
+
+    pub fn is_in_startup_grace(&self) -> bool {
+        !self.is_media_ready() && self.started_at.elapsed() < P2P_STARTUP_WS_GRACE
     }
 
     pub fn set_remote_answer(&self, sdp: String) {
@@ -366,6 +375,54 @@ fn discover_local_ipv4_addrs() -> Vec<Ipv4Addr> {
     addrs
 }
 
+fn is_usable_ipv6(ip: Ipv6Addr) -> bool {
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() {
+        return false;
+    }
+    let seg0 = ip.segments()[0];
+    // Reject link-local fe80::/10
+    (seg0 & 0xffc0) != 0xfe80
+}
+
+fn discover_local_ipv6_addrs() -> Vec<Ipv6Addr> {
+    let mut addrs = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Ok(probe) = StdUdpSocket::bind("[::]:0") {
+        if probe.connect("[2606:4700:4700::1111]:80").is_ok() {
+            if let Ok(SocketAddr::V6(v6)) = probe.local_addr() {
+                let ip = *v6.ip();
+                if is_usable_ipv6(ip) && seen.insert(ip) {
+                    addrs.push(ip);
+                }
+            }
+        }
+    }
+
+    let networks = sysinfo::Networks::new_with_refreshed_list();
+    for (_name, data) in networks.list() {
+        for net in data.ip_networks() {
+            if let IpAddr::V6(ip) = net.addr {
+                if is_usable_ipv6(ip) && seen.insert(ip) {
+                    addrs.push(ip);
+                }
+            }
+        }
+    }
+
+    addrs
+}
+
+async fn recv_optional_v6(
+    sock: &Option<UdpSocket>,
+    buf: &mut [u8],
+) -> Option<std::io::Result<(usize, SocketAddr)>> {
+    match sock {
+        Some(s) => Some(s.recv_from(buf).await),
+        None => std::future::pending().await,
+    }
+}
+
 fn extract_stun_endpoints(ice_servers: &[IceServerConfig]) -> Vec<String> {
     let mut endpoints = Vec::new();
     let mut seen = HashSet::new();
@@ -397,16 +454,30 @@ fn extract_stun_endpoints(ice_servers: &[IceServerConfig]) -> Vec<String> {
     endpoints
 }
 
-async fn gather_srflx_candidates(socket: &UdpSocket, ice_servers: &[IceServerConfig]) -> Vec<SocketAddr> {
+async fn gather_srflx_candidates(
+    sock_v4: &UdpSocket,
+    sock_v6: Option<&UdpSocket>,
+    ice_servers: &[IceServerConfig],
+) -> Vec<SocketAddr> {
     let endpoints = extract_stun_endpoints(ice_servers);
     let mut sent_txs: Vec<[u8; 12]> = Vec::new();
 
     for ep in endpoints.into_iter().take(4) {
         if let Ok(resolved) = tokio::net::lookup_host(ep.as_str()).await {
-            if let Some(target) = resolved.filter(|a| a.is_ipv4()).next() {
+            let resolved_list: Vec<SocketAddr> = resolved.collect();
+            if let Some(target_v4) = resolved_list.iter().find(|a| a.is_ipv4()).copied() {
                 let tx_id: [u8; 12] = rand::thread_rng().gen();
                 let req = build_stun_binding_request(tx_id);
-                if socket.send_to(&req, target).await.is_ok() {
+                if sock_v4.send_to(&req, target_v4).await.is_ok() {
+                    sent_txs.push(tx_id);
+                }
+            }
+            if let (Some(s6), Some(target_v6)) =
+                (sock_v6, resolved_list.iter().find(|a| a.is_ipv6()).copied())
+            {
+                let tx_id: [u8; 12] = rand::thread_rng().gen();
+                let req = build_stun_binding_request(tx_id);
+                if s6.send_to(&req, target_v6).await.is_ok() {
                     sent_txs.push(tx_id);
                 }
             }
@@ -419,26 +490,46 @@ async fn gather_srflx_candidates(socket: &UdpSocket, ice_servers: &[IceServerCon
 
     let mut public_addrs = Vec::new();
     let mut seen = HashSet::new();
-    let mut buf = [0u8; 1500];
+    let mut buf4 = [0u8; 1500];
+    let mut buf6 = [0u8; 1500];
+    let sock_v6_opt = sock_v6.is_some();
     let deadline = tokio::time::Instant::now() + STUN_GATHER_TIMEOUT;
 
-    while public_addrs.len() < 2 {
+    while public_addrs.len() < 4 {
         let now = tokio::time::Instant::now();
         if now >= deadline {
             break;
         }
-        match tokio::time::timeout(deadline - now, socket.recv_from(&mut buf)).await {
-            Ok(Ok((n, _src))) => {
-                for tx_id in &sent_txs {
-                    if let Some(mapped) = parse_stun_binding_response(&buf[..n], tx_id) {
-                        if mapped.is_ipv4() && seen.insert(mapped) {
-                            public_addrs.push(mapped);
+        let remain = deadline - now;
+        tokio::select! {
+            _ = tokio::time::sleep(remain) => break,
+            r4 = sock_v4.recv_from(&mut buf4) => {
+                if let Ok((n, _src)) = r4 {
+                    for tx_id in &sent_txs {
+                        if let Some(mapped) = parse_stun_binding_response(&buf4[..n], tx_id) {
+                            if seen.insert(mapped) {
+                                public_addrs.push(mapped);
+                            }
                         }
                     }
                 }
             }
-            Ok(Err(e)) if is_transient_udp_recv_error(&e) => continue,
-            _ => break,
+            r6 = async {
+                match sock_v6 {
+                    Some(s6) if sock_v6_opt => s6.recv_from(&mut buf6).await,
+                    _ => std::future::pending().await,
+                }
+            } => {
+                if let Ok((n, _src)) = r6 {
+                    for tx_id in &sent_txs {
+                        if let Some(mapped) = parse_stun_binding_response(&buf6[..n], tx_id) {
+                            if seen.insert(mapped) {
+                                public_addrs.push(mapped);
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -508,7 +599,7 @@ fn spawn_p2p_role(
     let path_task = Arc::clone(&path);
 
     tokio::spawn(async move {
-        let socket = match UdpSocket::bind("0.0.0.0:0").await {
+        let socket_v4 = match UdpSocket::bind("0.0.0.0:0").await {
             Ok(s) => s,
             Err(err) => {
                 let _ = event_tx.send(P2pEvent::Disconnected {
@@ -517,7 +608,7 @@ fn spawn_p2p_role(
                 return;
             }
         };
-        let local_port = match socket.local_addr() {
+        let local_v4_port = match socket_v4.local_addr() {
             Ok(a) => a.port(),
             Err(err) => {
                 let _ = event_tx.send(P2pEvent::Disconnected {
@@ -526,13 +617,34 @@ fn spawn_p2p_role(
                 return;
             }
         };
+        let socket_v6 = UdpSocket::bind("[::]:0").await.ok();
+        let local_v6_port = socket_v6
+            .as_ref()
+            .and_then(|s| s.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(0);
 
-        let local_ips = discover_local_ipv4_addrs();
-        let primary_ip = *local_ips.first().unwrap_or(&Ipv4Addr::LOCALHOST);
-        let primary_addr = SocketAddr::new(IpAddr::V4(primary_ip), local_port);
-        let loopback_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local_port);
+        let local_v4_ips = discover_local_ipv4_addrs();
+        let primary_v4_ip = *local_v4_ips.first().unwrap_or(&Ipv4Addr::LOCALHOST);
+        let primary_v4_addr = SocketAddr::new(IpAddr::V4(primary_v4_ip), local_v4_port);
+        let loopback_v4_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), local_v4_port);
 
-        let srflx_addrs = gather_srflx_candidates(&socket, &ice_servers).await;
+        let local_v6_ips = if socket_v6.is_some() {
+            discover_local_ipv6_addrs()
+        } else {
+            Vec::new()
+        };
+        let primary_v6_addr = local_v6_ips
+            .first()
+            .map(|ip| SocketAddr::new(IpAddr::V6(*ip), local_v6_port))
+            .unwrap_or_else(|| SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), local_v6_port));
+        let loopback_v6_addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), local_v6_port);
+
+        let (turn_in_tx, mut turn_in_rx) = mpsc::unbounded_channel::<TurnInboundPacket>();
+        let (srflx_addrs, turn_relays): (Vec<SocketAddr>, Vec<TurnAllocationHandle>) = tokio::join!(
+            gather_srflx_candidates(&socket_v4, socket_v6.as_ref(), &ice_servers),
+            allocate_turn_relays(&ice_servers, turn_in_tx),
+        );
 
         let mut rtc = Rtc::builder()
             .set_sctp_max_buffered_amount(1024 * 1024)
@@ -540,15 +652,40 @@ fn spawn_p2p_role(
             .set_stats_interval(Some(Duration::from_secs(2)))
             .build(Instant::now());
 
-        for ip in &local_ips {
-            let addr = SocketAddr::new(IpAddr::V4(*ip), local_port);
+        for ip in &local_v4_ips {
+            let addr = SocketAddr::new(IpAddr::V4(*ip), local_v4_port);
+            if let Ok(cand) = Candidate::host(addr, "udp") {
+                rtc.add_local_candidate(cand);
+            }
+        }
+        for ip in &local_v6_ips {
+            let addr = SocketAddr::new(IpAddr::V6(*ip), local_v6_port);
             if let Ok(cand) = Candidate::host(addr, "udp") {
                 rtc.add_local_candidate(cand);
             }
         }
         for pub_addr in &srflx_addrs {
-            if let Ok(cand) = Candidate::server_reflexive(*pub_addr, primary_addr, "udp") {
+            let local_base = if pub_addr.is_ipv6() {
+                if local_v6_ips.is_empty() {
+                    continue;
+                }
+                primary_v6_addr
+            } else {
+                primary_v4_addr
+            };
+            if let Ok(cand) = Candidate::server_reflexive(*pub_addr, local_base, "udp") {
                 rtc.add_local_candidate(cand);
+            }
+        }
+
+        let mut relay_map: HashMap<SocketAddr, mpsc::Sender<TurnOutboundPacket>> = HashMap::new();
+        let mut relay_local_addrs: HashSet<SocketAddr> = HashSet::new();
+        for rel in turn_relays {
+            let cand_proto = "udp";
+            if let Ok(cand) = Candidate::relayed(rel.relayed_addr, rel.local_base_addr, cand_proto) {
+                rtc.add_local_candidate(cand);
+                relay_local_addrs.insert(rel.relayed_addr);
+                relay_map.insert(rel.relayed_addr, rel.outbound_tx);
             }
         }
 
@@ -617,6 +754,7 @@ fn spawn_p2p_role(
         let mut disconnected_reason: Option<String> = None;
         let startup_deadline = tokio::time::Instant::now() + ICE_CONNECT_TIMEOUT;
         let mut recv_buf = vec![0u8; 4096];
+        let mut recv_buf_v6 = vec![0u8; 4096];
 
         loop {
             // Drain str0m poll_output until Output::Timeout
@@ -630,7 +768,18 @@ fn spawn_p2p_role(
                 match rtc.poll_output() {
                     Ok(Output::Timeout(t)) => break t,
                     Ok(Output::Transmit(t)) => {
-                        let _ = socket.send_to(&t.contents, t.destination).await;
+                        if let Some(turn_tx) = relay_map.get(&t.source) {
+                            let _ = turn_tx.try_send(TurnOutboundPacket {
+                                peer_addr: t.destination,
+                                payload: t.contents.to_vec(),
+                            });
+                        } else if t.destination.is_ipv6() {
+                            if let Some(s6) = &socket_v6 {
+                                let _ = s6.send_to(&t.contents, t.destination).await;
+                            }
+                        } else {
+                            let _ = socket_v4.send_to(&t.contents, t.destination).await;
+                        }
                     }
                     Ok(Output::Event(ev)) => match ev {
                         Event::IceConnectionStateChange(state) => {
@@ -642,6 +791,7 @@ fn spawn_p2p_role(
                         Event::PeerStats(stats) => {
                             if let Some(pair) = stats.selected_candidate_pair {
                                 let via_turn = relay_remote_addrs.contains(&pair.remote.addr)
+                                    || relay_local_addrs.contains(&pair.local.addr)
                                     || relay_remote_addrs.contains(&pair.local.addr);
                                 let next_path = if via_turn {
                                     TransportPath::TurnRelay
@@ -735,13 +885,13 @@ fn spawn_p2p_role(
                     let _ = rtc.handle_input(Input::Timeout(Instant::now()));
                 }
 
-                recv_res = socket.recv_from(&mut recv_buf) => {
+                recv_res = socket_v4.recv_from(&mut recv_buf) => {
                     match recv_res {
                         Ok((n, source)) => {
                             let destination = if source.ip().is_loopback() {
-                                loopback_addr
+                                loopback_v4_addr
                             } else {
-                                primary_addr
+                                primary_v4_addr
                             };
                             if let Ok(parsed) = Receive::new(Protocol::Udp, source, destination, &recv_buf[..n]) {
                                 let _ = rtc.handle_input(Input::Receive(Instant::now(), parsed));
@@ -752,6 +902,34 @@ fn spawn_p2p_role(
                             disconnected_reason = Some(format!("UDP socket receive failed: {e}"));
                             break;
                         }
+                    }
+                }
+
+                Some(recv6_res) = recv_optional_v6(&socket_v6, &mut recv_buf_v6) => {
+                    match recv6_res {
+                        Ok((n, source)) => {
+                            let destination = if source.ip().is_loopback() {
+                                loopback_v6_addr
+                            } else {
+                                primary_v6_addr
+                            };
+                            if let Ok(parsed) = Receive::new(Protocol::Udp, source, destination, &recv_buf_v6[..n]) {
+                                let _ = rtc.handle_input(Input::Receive(Instant::now(), parsed));
+                            }
+                        }
+                        Err(e) if is_transient_udp_recv_error(&e) => continue,
+                        Err(_) => {}
+                    }
+                }
+
+                Some(turn_pkt) = turn_in_rx.recv() => {
+                    if let Ok(parsed) = Receive::new(
+                        Protocol::Udp,
+                        turn_pkt.peer_addr,
+                        turn_pkt.relayed_addr,
+                        &turn_pkt.payload,
+                    ) {
+                        let _ = rtc.handle_input(Input::Receive(Instant::now(), parsed));
                     }
                 }
 
@@ -820,6 +998,7 @@ fn spawn_p2p_role(
         media_tx,
         ctl_ready,
         media_ready,
+        started_at: Instant::now(),
     }
 }
 
@@ -1145,5 +1324,29 @@ mod tests {
         assert!(is_transient_udp_recv_error(&win_connreset));
         let kind_reset = std::io::Error::new(std::io::ErrorKind::ConnectionReset, "icmp unreachable");
         assert!(is_transient_udp_recv_error(&kind_reset));
+    }
+
+    #[test]
+    fn stun_binding_response_decodes_ipv6_xor_mapped_address() {
+        let tx_id = [0x22u8; 12];
+        let mut resp = vec![0x01, 0x01, 0x00, 24];
+        resp.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        resp.extend_from_slice(&tx_id);
+        let ip: Ipv6Addr = "2001:db8:85a3::8a2e:370:7334".parse().unwrap();
+        let port: u16 = 54321;
+        resp.extend_from_slice(&0x0020u16.to_be_bytes());
+        resp.extend_from_slice(&20u16.to_be_bytes());
+        resp.push(0);
+        resp.push(0x02);
+        let xor_port = port ^ ((STUN_MAGIC_COOKIE >> 16) as u16);
+        resp.extend_from_slice(&xor_port.to_be_bytes());
+        let mut mask = [0u8; 16];
+        mask[0..4].copy_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+        mask[4..16].copy_from_slice(&tx_id);
+        for (i, b) in ip.octets().iter().enumerate() {
+            resp.push(b ^ mask[i]);
+        }
+        let parsed = parse_stun_binding_response(&resp, &tx_id).expect("parsed ipv6 srflx");
+        assert_eq!(parsed, SocketAddr::new(IpAddr::V6(ip), port));
     }
 }

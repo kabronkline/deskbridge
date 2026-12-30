@@ -25,24 +25,16 @@ pub fn copy_to_clipboard(text: &str) {
 pub fn render_console_tab_bar(
     state: &mut TechUiState,
     ui: &mut egui::Ui,
-    tech_snap: &TechState,
+    _tech_snap: &TechState,
     tech_tx: &mpsc::UnboundedSender<TechCommand>,
 ) {
-    let is_admin = tech_snap.billing.as_ref().is_some_and(|b| b.is_admin);
-    if state.console_tab == TechConsoleTab::Admin && !is_admin {
-        state.console_tab = TechConsoleTab::Sessions;
-    }
-
     ui.horizontal_wrapped(|ui| {
-        let mut tabs = vec![
+        let tabs = [
             (TechConsoleTab::Sessions, "Sessions"),
             (TechConsoleTab::Devices, "Devices"),
             (TechConsoleTab::AiMcp, "AI & MCP"),
-            (TechConsoleTab::BillingSettings, "Billing & Settings"),
+            (TechConsoleTab::TurnSettings, "TURN & Settings"),
         ];
-        if is_admin {
-            tabs.push((TechConsoleTab::Admin, "Admin"));
-        }
         for (tab, label) in tabs {
             let active = state.console_tab == tab;
             let txt = RichText::new(label)
@@ -61,11 +53,8 @@ pub fn render_console_tab_bar(
                 state.console_tab = tab;
                 if tab == TechConsoleTab::AiMcp {
                     let _ = tech_tx.send(TechCommand::RefreshMcpData);
-                } else if tab == TechConsoleTab::Admin {
-                    let _ = tech_tx.send(TechCommand::LoadAdminOverview);
-                    let _ = tech_tx.send(TechCommand::LoadAdminUsers {
-                        q: state.admin_search_draft.clone(),
-                    });
+                } else if tab == TechConsoleTab::TurnSettings {
+                    let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
                 }
             }
         }
@@ -84,6 +73,35 @@ pub fn render_sessions_tab(
     if !state.security_key_init_done {
         state.create_use_security_key = snap.config.preferences.technician.use_security_key_by_default;
         state.security_key_init_done = true;
+    }
+
+    let turn_configured = tech_snap
+        .turn_status
+        .as_ref()
+        .is_some_and(|t| t.configured);
+    if !turn_configured || tech_snap.turn_requires_setup_banner {
+        card_frame(ui, BG_CARD, AMBER, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Connect Your Free Cloudflare TURN Key")
+                            .font(FontId::proportional(15.0))
+                            .strong()
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        RichText::new("DeskBridge is free & open source. Link your free Cloudflare Realtime TURN key (1-click OAuth or Scoped API Token) before starting sessions.")
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+                if primary_btn(ui, "Open TURN Setup ->", SKY).clicked() {
+                    state.console_tab = TechConsoleTab::TurnSettings;
+                    let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
+                }
+            });
+        });
+        ui.add_space(10.0);
     }
 
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
@@ -257,12 +275,7 @@ pub fn render_sessions_tab(
         ui.add_space(12.0);
     }
 
-    // Session History
-    let is_pro = tech_snap.billing.as_ref().is_some_and(|b| b.unlimited)
-        || tech_snap
-            .history_policy
-            .as_ref()
-            .is_some_and(|h| h.tier == "pro");
+    // Session History (unrestricted 1-year searchable history for every Technician)
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -271,27 +284,25 @@ pub fn render_sessions_tab(
                     .strong()
                     .color(TEXT_PRIMARY),
             );
-            if is_pro {
-                badge(ui, "Pro · 1-Year History", EMERALD_SOFT, EMERALD_TEXT);
-            } else {
-                badge(ui, "Free · Last 5 ended sessions", BG_INSET, TEXT_MUTED);
-            }
-            if is_pro {
-                if secondary_btn(ui, "Export CSV").clicked() {
-                    let _ = tech_tx.send(TechCommand::ExportHistoryCsv);
-                    toast_fn("Exporting CSV to Downloads...");
-                }
+            let days_lbl = tech_snap
+                .history_policy
+                .as_ref()
+                .map(|h| format!("{}-Day History", h.retention_days))
+                .unwrap_or_else(|| "1-Year History".to_string());
+            badge(ui, &days_lbl, EMERALD_SOFT, EMERALD_TEXT);
+            if secondary_btn(ui, "Export CSV").clicked() {
+                let _ = tech_tx.send(TechCommand::ExportHistoryCsv);
+                toast_fn("Exporting CSV to Downloads...");
             }
         });
         ui.add_space(8.0);
-        if is_pro {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.history_search_draft)
-                        .desired_width(240.0)
-                        .hint_text("Search code, note, host..."),
-                );
-                if primary_btn(ui, "Search", INDIGO).clicked() {
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.history_search_draft)
+                    .desired_width(240.0)
+                    .hint_text("Search code, note, host..."),
+            );
+            if primary_btn(ui, "Search", INDIGO).clicked() {
                     let _ = tech_tx.send(TechCommand::LoadSessionHistory {
                         query: state.history_search_draft.clone(),
                         cursor: None,
@@ -307,8 +318,7 @@ pub fn render_sessions_tab(
                     });
                 }
             });
-            ui.add_space(8.0);
-        }
+        ui.add_space(8.0);
 
         if tech_snap.history_loading {
             ui.spinner();
@@ -369,16 +379,14 @@ pub fn render_sessions_tab(
                 ui.add_space(4.0);
             }
         }
-        if is_pro {
-            if let Some(cursor) = tech_snap.history_next_cursor {
-                ui.add_space(6.0);
-                if secondary_btn(ui, "Load Older History").clicked() {
-                    let _ = tech_tx.send(TechCommand::LoadSessionHistory {
-                        query: tech_snap.history_query.clone(),
-                        cursor: Some(cursor),
-                        append: true,
-                    });
-                }
+        if let Some(cursor) = tech_snap.history_next_cursor {
+            ui.add_space(6.0);
+            if secondary_btn(ui, "Load Older History").clicked() {
+                let _ = tech_tx.send(TechCommand::LoadSessionHistory {
+                    query: tech_snap.history_query.clone(),
+                    cursor: Some(cursor),
+                    append: true,
+                });
             }
         }
     });
@@ -893,7 +901,8 @@ pub fn render_ai_mcp_tab(
     });
 }
 
-pub fn render_billing_settings_tab(
+pub fn render_turn_settings_tab(
+    state: &mut TechUiState,
     ui: &mut egui::Ui,
     snap: &SharedState,
     tech_snap: &TechState,
@@ -904,261 +913,256 @@ pub fn render_billing_settings_tab(
     toast_fn: &mut dyn FnMut(&str),
     open_legal_modal: &mut bool,
 ) {
-    // Plan & Quota Card
+    // BYO Cloudflare Realtime TURN Card
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
-        ui.label(
-            RichText::new("Plan & Billing")
-                .font(FontId::proportional(16.0))
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(6.0);
-        if let Some(b) = &tech_snap.billing {
-            let provider_tag = match b.billing_provider.as_deref() {
-                Some("stripe") => " · Stripe",
-                Some("apple") => " · Apple App Store",
-                Some("microsoft") => " · Microsoft Store",
-                Some("paypal") => " · PayPal",
-                _ => "",
-            };
-            let plan_label = if b.is_admin {
-                "Admin · Unlimited Sessions".to_string()
-            } else if b.unlimited {
-                format!("DeskBridge Pro · Unlimited{provider_tag}")
-            } else {
-                "Free Tier".to_string()
-            };
-            badge(
-                ui,
-                &plan_label,
-                if b.unlimited || b.is_admin { EMERALD_SOFT } else { AMBER_SOFT },
-                if b.unlimited || b.is_admin { EMERALD_TEXT } else { AMBER_TEXT },
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Cloudflare Realtime TURN Relay")
+                    .font(FontId::proportional(16.0))
+                    .strong()
+                    .color(TEXT_PRIMARY),
             );
-            if b.unlimited && !b.is_admin && b.cancel_at_period_end {
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new("Subscription cancels at the end of the current billing period.")
-                        .size(12.0)
-                        .color(AMBER_TEXT),
-                );
-            }
-            if b.subscription_status.as_deref() == Some("past_due") {
-                ui.add_space(3.0);
-                ui.label(
-                    RichText::new("Payment past due — please update your payment method.")
-                        .size(12.0)
-                        .color(RED_TEXT),
-                );
-            }
-            ui.add_space(4.0);
-            if !b.unlimited && !b.is_admin {
-                let frac = (b.sessions_used_this_month as f32 / b.monthly_free_limit.max(1) as f32).clamp(0.0, 1.0);
-                ui.add(
-                    egui::ProgressBar::new(frac)
-                        .text(format!("{} / {} sessions used this month", b.sessions_used_this_month, b.monthly_free_limit)),
-                );
-                ui.add_space(8.0);
-                if crate::autostart::is_mas_sandboxed() {
-                    let price_lbl = tech_snap
-                        .apple_product_price
-                        .clone()
-                        .unwrap_or_else(|| format!("${:.2}", b.annual_price_usd));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add_enabled_ui(!tech_snap.apple_iap_busy, |ui| {
-                            if primary_btn(ui, &format!("Subscribe to Pro ({price_lbl}/yr via Apple)"), EMERALD).clicked() {
-                                let _ = tech_tx.send(TechCommand::PurchaseApplePro);
-                            }
-                            if secondary_btn(ui, "Restore Purchases").clicked() {
-                                let _ = tech_tx.send(TechCommand::RestoreApplePurchases);
-                            }
-                        });
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshAccount);
-                            let _ = tech_tx.send(TechCommand::LoadAppleProduct);
-                        }
-                    });
-                    if tech_snap.apple_iap_busy {
-                        ui.add_space(4.0);
-                        ui.spinner();
-                    }
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("Annual auto-renewing subscription. Payment is charged to your Apple Account at confirmation of purchase and renews automatically unless canceled at least 24 hours before the end of the current period in Apple Account Settings.")
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                        )
-                        .wrap(),
+            if let Some(t) = &tech_snap.turn_status {
+                if t.configured {
+                    let src = match t.source.as_str() {
+                        "cloudflare_oauth" => "1-Click OAuth",
+                        "cloudflare_api_token" => "Scoped API Token",
+                        "cloudflare_turn_key" => "Manual TURN Key",
+                        _ => "Connected",
+                    };
+                    badge(
+                        ui,
+                        &format!("Connected · {src}"),
+                        EMERALD_SOFT,
+                        EMERALD_TEXT,
                     );
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.link("Terms of Use").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/terms");
-                        }
-                        if ui.link("Privacy Policy").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/privacy");
-                        }
-                    });
-                } else if crate::autostart::is_msix_packaged() {
-                    let price_lbl = tech_snap
-                        .ms_store_product_price
-                        .clone()
-                        .unwrap_or_else(|| format!("${:.2}", b.annual_price_usd));
-                    if b.ms_store_iap_configured
-                        && b.ms_store_pro_product_id
-                            .as_deref()
-                            .map(|s| !s.trim().is_empty())
-                            .unwrap_or(false)
-                    {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add_enabled_ui(!tech_snap.ms_store_iap_busy, |ui| {
-                                if primary_btn(
-                                    ui,
-                                    &format!("Subscribe to Pro ({price_lbl}/yr via Microsoft Store)"),
-                                    EMERALD,
-                                )
-                                .clicked()
-                                {
-                                    let _ = tech_tx.send(TechCommand::PurchaseMsStorePro);
-                                }
-                                if secondary_btn(ui, "Restore Purchases").clicked() {
-                                    let _ = tech_tx.send(TechCommand::RestoreMsStorePurchases);
-                                }
-                            });
-                            if secondary_btn(ui, "Refresh Status").clicked() {
-                                let _ = tech_tx.send(TechCommand::RefreshAccount);
-                                let _ = tech_tx.send(TechCommand::LoadMsStoreProduct);
-                            }
-                        });
-                        if tech_snap.ms_store_iap_busy {
-                            ui.add_space(4.0);
-                            ui.spinner();
-                        }
-                    } else {
-                        ui.horizontal_wrapped(|ui| {
-                            if secondary_btn(ui, "Refresh Status").clicked() {
-                                let _ = tech_tx.send(TechCommand::RefreshAccount);
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new("In-app Microsoft Store checkout will appear once Store add-on billing is enabled on the server.")
-                                    .size(11.5)
-                                    .color(TEXT_MUTED),
-                            )
-                            .wrap(),
+                } else {
+                    badge(ui, "Setup Required", AMBER_SOFT, AMBER_TEXT);
+                }
+            }
+        });
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new("DeskBridge is free & open source. Connect your own free Cloudflare Realtime TURN key (1,000 GB/month free on Cloudflare) so firewall-blocked sessions relay over your account.")
+                    .size(12.5)
+                    .color(TEXT_SECONDARY),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+
+        if let Some(t) = &tech_snap.turn_status {
+            if t.configured {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(kid) = &t.turn_key_id {
+                        ui.label(
+                            RichText::new(format!("TURN Key ID: {kid}"))
+                                .font(FontId::monospace(12.0))
+                                .color(SKY),
                         );
                     }
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new("Microsoft Store edition: annual Pro subscriptions are billed through your Microsoft account and unlock DeskBridge Pro across Windows, macOS, iOS, and Web.")
-                                .size(11.0)
-                                .color(TEXT_MUTED),
-                        )
-                        .wrap(),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.link("Terms of Use").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/terms");
-                        }
-                        if ui.link("Privacy Policy").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/privacy");
-                        }
-                    });
-                } else {
-                    let btn_label = if b.stripe_configured {
-                        format!("Subscribe to Pro (${:.0}/yr via Stripe)", b.annual_price_usd)
-                    } else {
-                        format!("Upgrade to Pro (${:.0}/yr via PayPal)", b.annual_price_usd)
-                    };
-                    ui.horizontal_wrapped(|ui| {
-                        if primary_btn(ui, &btn_label, EMERALD).clicked() {
-                            let _ = tech_tx.send(TechCommand::StartProUpgrade);
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshAccount);
-                        }
-                    });
-                }
-            } else if b.unlimited && !b.is_admin {
-                ui.add_space(6.0);
-                if b.billing_provider.as_deref() == Some("apple") {
-                    ui.horizontal_wrapped(|ui| {
-                        if crate::autostart::is_mas_sandboxed() {
-                            if primary_btn(ui, "Manage Subscription", SKY).clicked() {
-                                let _ = open::that("https://apps.apple.com/account/subscriptions");
-                            }
-                        } else {
-                            ui.label(
-                                RichText::new("Managed via Apple App Store — update or cancel in Apple Account Settings.")
-                                    .size(12.0)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshAccount);
-                        }
-                    });
-                } else if b.billing_provider.as_deref() == Some("microsoft") {
-                    ui.horizontal_wrapped(|ui| {
-                        if crate::autostart::is_msix_packaged() {
-                            if primary_btn(ui, "Manage Subscription", SKY).clicked() {
-                                let _ = open::that("https://account.microsoft.com/services");
-                            }
-                            if secondary_btn(ui, "Sync Store Status").clicked() {
-                                let _ = tech_tx.send(TechCommand::RefreshMsStoreStatus);
-                            }
-                        } else {
-                            ui.label(
-                                RichText::new("Managed via Microsoft Store — update or cancel in Microsoft Store / Microsoft Account Subscriptions.")
-                                    .size(12.0)
-                                    .color(TEXT_SECONDARY),
-                            );
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshAccount);
-                        }
-                    });
-                } else if !crate::autostart::is_store_packaged() && b.stripe_customer_portal_available {
-                    ui.horizontal_wrapped(|ui| {
-                        if primary_btn(ui, "Manage Subscription & Invoices", SKY).clicked() {
-                            let _ = tech_tx.send(TechCommand::OpenBillingPortal);
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshAccount);
-                        }
-                    });
-                }
-            }
-            if !b.receipts.is_empty() {
-                ui.add_space(8.0);
-                ui.label(RichText::new("Payment Receipts").strong().color(TEXT_PRIMARY));
-                for r in &b.receipts {
-                    let src = match r.provider.as_deref() {
-                        Some("stripe") => "[Stripe] ",
-                        Some("apple") => "[Apple] ",
-                        Some("microsoft") => "[Microsoft] ",
-                        Some("paypal") => "[PayPal] ",
-                        Some("admin") => "[Admin] ",
-                        _ => "",
-                    };
-                    ui.horizontal_wrapped(|ui| {
+                    if let Some(acct) = &t.cloudflare_account_name {
                         ui.label(
-                            RichText::new(format!("{src}{} · {} {}", r.order_id, r.amount, r.currency))
-                                .font(FontId::monospace(11.5))
+                            RichText::new(format!("· Account: {acct}"))
+                                .size(12.0)
                                 .color(TEXT_SECONDARY),
                         );
-                        if let Some(inv_url) = &r.invoice_url {
-                            if ui.link("Invoice").clicked() {
-                                let _ = open::that(inv_url);
-                            }
+                    }
+                });
+                if let Some(err) = &t.last_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("Last TURN check error: {err}")).size(12.0).color(AMBER_TEXT));
+                }
+                ui.add_space(8.0);
+                ui.add_enabled_ui(!tech_snap.turn_busy, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_btn(ui, "Test Live TURN", EMERALD).clicked() {
+                            let _ = tech_tx.send(TechCommand::TestTurnKey);
+                        }
+                        if secondary_btn(ui, "Refresh Status").clicked() {
+                            let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
+                        }
+                        if secondary_btn(ui, "Disconnect TURN").clicked() {
+                            let _ = tech_tx.send(TechCommand::DisconnectTurnKey);
                         }
                     });
+                });
+                ui.add_space(10.0);
+            }
+
+            if t.oauth_available {
+                ui.label(
+                    RichText::new("Option 1 (Recommended): 1-Click Cloudflare OAuth")
+                        .strong()
+                        .size(13.0)
+                        .color(SKY),
+                );
+                ui.label(
+                    RichText::new("Opens Cloudflare in your browser, creates a scoped TURN key automatically, and revokes the onboarding OAuth token right after.")
+                        .size(12.0)
+                        .color(TEXT_MUTED),
+                );
+                ui.add_space(6.0);
+                ui.add_enabled_ui(!tech_snap.turn_busy, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_btn(ui, "Connect Cloudflare (1-Click OAuth)", SKY).clicked() {
+                            let _ = tech_tx.send(TechCommand::OpenCloudflareOAuthTurn);
+                        }
+                        if secondary_btn(ui, "Refresh Status").clicked() {
+                            let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
+                        }
+                    });
+                });
+                ui.add_space(10.0);
+            }
+
+            ui.label(
+                RichText::new(if t.oauth_available {
+                    "Option 2: Pre-Filled Scoped API Token"
+                } else {
+                    "Option 1 (Recommended): Pre-Filled Scoped API Token"
+                })
+                .strong()
+                .size(13.0)
+                .color(EMERALD_TEXT),
+            );
+            ui.label(
+                RichText::new("Pre-selects Realtime:Admin and Account Settings:Read. Temporary token is used once to create your TURN key and never stored.")
+                    .size(12.0)
+                    .color(TEXT_MUTED),
+            );
+            ui.add_space(6.0);
+            let template_url = if t.scoped_token_template_url.is_empty() {
+                "https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22realtime%22%2C%22type%22%3A%22admin%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=DeskBridge+TURN+Onboarding".to_string()
+            } else {
+                t.scoped_token_template_url.clone()
+            };
+            ui.horizontal_wrapped(|ui| {
+                if secondary_btn(ui, "Open Pre-Filled Token Page").clicked() {
+                    let _ = open::that(&template_url);
                 }
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.turn_api_token_draft)
+                        .password(true)
+                        .desired_width(280.0)
+                        .hint_text("Paste temporary Cloudflare API token..."),
+                );
+                ui.add_enabled_ui(
+                    !tech_snap.turn_busy && !state.turn_api_token_draft.trim().is_empty(),
+                    |ui| {
+                        if primary_btn(ui, "Create & Link TURN Key", EMERALD).clicked() {
+                            let acct = if !state.turn_selected_account_id.trim().is_empty() {
+                                Some(state.turn_selected_account_id.trim().to_string())
+                            } else if !state.turn_account_id_draft.trim().is_empty() {
+                                Some(state.turn_account_id_draft.trim().to_string())
+                            } else {
+                                None
+                            };
+                            let _ = tech_tx.send(TechCommand::ProvisionTurnWithToken {
+                                api_token: state.turn_api_token_draft.clone(),
+                                account_id: acct,
+                            });
+                            state.turn_api_token_draft.clear();
+                        }
+                    },
+                );
+            });
+
+            if !tech_snap.turn_accounts.is_empty() {
+                ui.add_space(6.0);
+                if state.turn_selected_account_id.is_empty() {
+                    state.turn_selected_account_id = tech_snap.turn_accounts[0].id.clone();
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Select Account:").size(12.0).color(AMBER_TEXT));
+                    egui::ComboBox::from_id_salt("cf_turn_acct_select")
+                        .selected_text(
+                            tech_snap
+                                .turn_accounts
+                                .iter()
+                                .find(|a| a.id == state.turn_selected_account_id)
+                                .map(|a| a.name.as_str())
+                                .unwrap_or("Choose Cloudflare Account"),
+                        )
+                        .show_ui(ui, |ui| {
+                            for a in &tech_snap.turn_accounts {
+                                ui.selectable_value(
+                                    &mut state.turn_selected_account_id,
+                                    a.id.clone(),
+                                    format!("{} ({}...)", a.name, &a.id[..8.min(a.id.len())]),
+                                );
+                            }
+                        });
+                });
+            }
+
+            ui.add_space(4.0);
+            if ui
+                .link(if state.turn_show_account_id {
+                    "Hide optional Account ID field"
+                } else {
+                    "Token lacks Account Settings Read? Enter Account ID"
+                })
+                .clicked()
+            {
+                state.turn_show_account_id = !state.turn_show_account_id;
+            }
+            if state.turn_show_account_id {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.turn_account_id_draft)
+                        .desired_width(280.0)
+                        .hint_text("Cloudflare Account ID (32-char hex)"),
+                );
+            }
+
+            ui.add_space(8.0);
+            if ui
+                .link(if state.turn_show_manual {
+                    "Hide manual TURN Key ID + Token form"
+                } else {
+                    "Already have a Cloudflare TURN Key ID + API Token? Paste manually"
+                })
+                .clicked()
+            {
+                state.turn_show_manual = !state.turn_show_manual;
+            }
+            if state.turn_show_manual {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.turn_manual_key_id_draft)
+                            .desired_width(200.0)
+                            .hint_text("TURN Key ID"),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.turn_manual_token_draft)
+                            .password(true)
+                            .desired_width(220.0)
+                            .hint_text("TURN API Token"),
+                    );
+                    ui.add_enabled_ui(
+                        !tech_snap.turn_busy
+                            && !state.turn_manual_key_id_draft.trim().is_empty()
+                            && !state.turn_manual_token_draft.trim().is_empty(),
+                        |ui| {
+                            if primary_btn(ui, "Verify & Save", SKY).clicked() {
+                                let _ = tech_tx.send(TechCommand::SaveManualTurnKey {
+                                    turn_key_id: state.turn_manual_key_id_draft.clone(),
+                                    turn_api_token: state.turn_manual_token_draft.clone(),
+                                });
+                                state.turn_manual_key_id_draft.clear();
+                                state.turn_manual_token_draft.clear();
+                            }
+                        },
+                    );
+                });
             }
         } else {
-            ui.label(RichText::new("Click Refresh to load billing status.").color(TEXT_MUTED));
+            ui.label(RichText::new("Click Refresh Status above to load Cloudflare TURN onboarding.").color(TEXT_MUTED));
         }
     });
 
@@ -1260,150 +1264,5 @@ pub fn render_billing_settings_tab(
                 }
             }
         });
-    });
-}
-
-pub fn render_admin_tab(
-    state: &mut TechUiState,
-    ui: &mut egui::Ui,
-    tech_snap: &TechState,
-    tech_tx: &mpsc::UnboundedSender<TechCommand>,
-) {
-    if let Some(ov) = &tech_snap.admin_overview {
-        ui.horizontal_wrapped(|ui| {
-            badge(ui, &format!("Users: {}", ov.total_users), BG_INSET, SKY);
-            badge(ui, &format!("Pro: {}", ov.pro_users), EMERALD_SOFT, EMERALD_TEXT);
-            badge(ui, &format!("Sessions: {} ({} active)", ov.total_sessions, ov.active_sessions), BG_INSET, TEXT_PRIMARY);
-            badge(ui, &format!("Consents: {}", ov.total_consents), BG_INSET, TEXT_SECONDARY);
-            badge(ui, &format!("Devices: {}/{} online", ov.online_devices, ov.total_devices), BG_INSET, EMERALD_TEXT);
-        });
-        ui.add_space(8.0);
-    }
-
-    ui.horizontal_wrapped(|ui| {
-        for (id, label) in [
-            ("users", "Users"),
-            ("sessions", "Session Audit"),
-            ("consents", "Legal Consents"),
-            ("billing", "Billing"),
-        ] {
-            let active = state.admin_subtab == id;
-            let btn = egui::Button::new(RichText::new(label).size(12.5).color(TEXT_PRIMARY))
-                .fill(if active { INDIGO } else { BG_CONTROL })
-                .corner_radius(egui::CornerRadius::same(6));
-            if ui.add(btn).clicked() {
-                state.admin_subtab = id.to_string();
-                let q = state.admin_search_draft.clone();
-                match id {
-                    "users" => { let _ = tech_tx.send(TechCommand::LoadAdminUsers { q }); }
-                    "sessions" => { let _ = tech_tx.send(TechCommand::LoadAdminSessions { q, status: "all".into() }); }
-                    "consents" => { let _ = tech_tx.send(TechCommand::LoadAdminConsents { q }); }
-                    "billing" => { let _ = tech_tx.send(TechCommand::LoadAdminBilling { q }); }
-                    _ => {}
-                }
-            }
-        }
-        ui.add(
-            egui::TextEdit::singleline(&mut state.admin_search_draft)
-                .desired_width(180.0)
-                .hint_text("Search..."),
-        );
-        if secondary_btn(ui, "Load").clicked() {
-            let q = state.admin_search_draft.clone();
-            let _ = tech_tx.send(TechCommand::LoadAdminOverview);
-            match state.admin_subtab.as_str() {
-                "users" => { let _ = tech_tx.send(TechCommand::LoadAdminUsers { q }); }
-                "sessions" => { let _ = tech_tx.send(TechCommand::LoadAdminSessions { q, status: "all".into() }); }
-                "consents" => { let _ = tech_tx.send(TechCommand::LoadAdminConsents { q }); }
-                "billing" => { let _ = tech_tx.send(TechCommand::LoadAdminBilling { q }); }
-                _ => {}
-            }
-        }
-    });
-    ui.add_space(8.0);
-
-    if tech_snap.admin_loading {
-        ui.spinner();
-    }
-
-    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| match state.admin_subtab.as_str() {
-        "users" => {
-            for u in &tech_snap.admin_users {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&u.email).strong().color(TEXT_PRIMARY));
-                    badge(ui, &u.plan, BG_INSET, SKY);
-                    ui.label(RichText::new(format!("logins: {} · IPs: {}", u.login_count, u.observed_ips.join(", "))).size(11.5).color(TEXT_MUTED));
-                });
-                ui.add_space(3.0);
-            }
-        }
-        "sessions" => {
-            for s in &tech_snap.admin_sessions {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format_session_code(&s.code)).font(FontId::monospace(12.0)).color(SKY));
-                    badge(ui, &s.status, BG_INSET, TEXT_SECONDARY);
-                    ui.label(
-                        RichText::new(format!(
-                            "{} · tech={} guest={}",
-                            s.owner_email.as_deref().unwrap_or("—"),
-                            s.technician_ip.as_deref().unwrap_or("—"),
-                            s.guest_ip.as_deref().unwrap_or("—")
-                        ))
-                        .size(11.5)
-                        .color(TEXT_MUTED),
-                    );
-                });
-                ui.add_space(3.0);
-            }
-        }
-        "consents" => {
-            for c in &tech_snap.admin_consents {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&c.consent_type).strong().color(TEXT_PRIMARY));
-                    ui.label(RichText::new(format!("{} · {} · {}", c.actor_email.as_deref().unwrap_or("guest"), c.client_platform, c.document_version)).size(11.5).color(TEXT_MUTED));
-                    if secondary_btn(ui, "Verify").clicked() {
-                        let _ = tech_tx.send(TechCommand::VerifyAdminConsent(c.id.clone()));
-                    }
-                    if let Some(v) = tech_snap.admin_consent_verifications.get(&c.id) {
-                        badge(
-                            ui,
-                            if v.valid { "VALID (ECDSA+HMAC)" } else { "INVALID" },
-                            if v.valid { EMERALD_SOFT } else { RED_SOFT },
-                            if v.valid { EMERALD_TEXT } else { RED_TEXT },
-                        );
-                    }
-                });
-                ui.add_space(3.0);
-            }
-        }
-        _ => {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.admin_grant_email_draft)
-                        .desired_width(220.0)
-                        .hint_text("Grant/revoke email"),
-                );
-                if primary_btn(ui, "Grant Pro (365d)", EMERALD).clicked() && !state.admin_grant_email_draft.trim().is_empty() {
-                    let _ = tech_tx.send(TechCommand::AdminGrantPro {
-                        email: state.admin_grant_email_draft.clone(),
-                        days: 365,
-                    });
-                }
-                if secondary_btn(ui, "Revoke Pro").clicked() && !state.admin_grant_email_draft.trim().is_empty() {
-                    let _ = tech_tx.send(TechCommand::AdminRevokePro {
-                        email: state.admin_grant_email_draft.clone(),
-                    });
-                }
-            });
-            ui.add_space(8.0);
-            for a in &tech_snap.admin_billing {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&a.email).strong().color(TEXT_PRIMARY));
-                    badge(ui, &a.plan, BG_INSET, if a.plan == "pro" { EMERALD_TEXT } else { TEXT_MUTED });
-                    ui.label(RichText::new(format!("{} used", a.sessions_used_this_month)).size(11.5).color(TEXT_MUTED));
-                });
-                ui.add_space(3.0);
-            }
-        }
     });
 }

@@ -89,8 +89,8 @@ Why runFullTrust is required:
 3. No kernel drivers, no global hooks (SetWindowsHookEx), no privilege elevation, and no background service or startup task is installed unless the user explicitly enables Unattended Standby inside the app.
 4. Every session displays an explicit consent prompt showing the Technician's identity, granular permission toggles (remote control, file transfer, clipboard, terminal), and an always-on-top floating HUD with one-click Pause and Disconnect controls.
 
-In-App Purchase (DeskBridge Pro):
-- The MSIX build uses native Microsoft Store billing (`Windows.Services.Store.StoreContext`) for upgrading to DeskBridge Pro (verified server-side via Microsoft Store Purchase/Collections B2B APIs). Updating your subscription on another platform (Web/Stripe or Apple StoreKit) unlocks Pro automatically upon signing into the same DeskBridge account without directing Store users to external checkouts.
+DeskBridge Cost & Licensing:
+- DeskBridge is 100% free and open-source across all distributions with no subscriptions, session quotas, or paywalls. Technicians simply link their own free Cloudflare Realtime TURN key (1 TB/month free on Cloudflare) once via 1-click OAuth or a scoped API token to unlock sessions across Windows, macOS, iOS, and Web.
 
 How reviewers can test the app:
 1. Launch DeskBridge — it opens directly to the Guest QuickSupport screen (no account required) and the Technician tab (optional Google / Microsoft / Apple sign-in).

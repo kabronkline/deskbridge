@@ -51,85 +51,54 @@ pub enum TechSessionPhase {
     Paused,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TechnicianTurnStatus {
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub cloudflare_account_id: Option<String>,
+    #[serde(default)]
+    pub cloudflare_account_name: Option<String>,
+    #[serde(default)]
+    pub turn_key_id: Option<String>,
+    #[serde(default)]
+    pub turn_key_name: Option<String>,
+    #[serde(default)]
+    pub oauth_available: bool,
+    #[serde(default)]
+    pub scoped_token_template_url: String,
+    #[serde(default)]
+    pub oauth_authorize_url: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<u64>,
+    #[serde(default)]
+    pub last_verified_at: Option<u64>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TechBillingReceipt {
+pub struct CloudflareAccountSummary {
+    pub id: String,
     #[serde(default)]
-    pub order_id: String,
-    #[serde(default)]
-    pub amount: String,
-    #[serde(default)]
-    pub currency: String,
-    #[serde(default)]
-    pub paid_at: u64,
-    #[serde(default)]
-    pub provider: Option<String>,
-    #[serde(default)]
-    pub invoice_url: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TechBillingInfo {
-    #[serde(default)]
-    pub plan: String,
-    #[serde(default)]
-    pub is_admin: bool,
-    #[serde(default)]
-    pub unlimited: bool,
-    #[serde(default)]
-    pub sessions_used_this_month: u32,
-    #[serde(default = "default_free_limit")]
-    pub monthly_free_limit: u32,
-    #[serde(default)]
-    pub sessions_remaining: Option<u32>,
-    #[serde(default)]
-    pub pro_expires_at: Option<u64>,
-    #[serde(default = "default_annual_price")]
-    pub annual_price_usd: f64,
-    #[serde(default)]
-    pub billing_provider: Option<String>,
-    #[serde(default)]
-    pub subscription_status: Option<String>,
-    #[serde(default)]
-    pub cancel_at_period_end: bool,
-    #[serde(default)]
-    pub stripe_configured: bool,
-    #[serde(default)]
-    pub stripe_managed_payments: bool,
-    #[serde(default)]
-    pub stripe_customer_portal_available: bool,
-    #[serde(default)]
-    pub apple_product_id: Option<String>,
-    #[serde(default)]
-    pub apple_app_account_token: Option<String>,
-    #[serde(default)]
-    pub ms_store_pro_product_id: Option<String>,
-    #[serde(default)]
-    pub ms_store_account_token: Option<String>,
-    #[serde(default)]
-    pub ms_store_iap_configured: bool,
-    #[serde(default)]
-    pub paypal_configured: bool,
-    #[serde(default)]
-    pub paypal_checkout_mode: Option<String>,
-    #[serde(default)]
-    pub receipts: Vec<TechBillingReceipt>,
-}
-
-fn default_free_limit() -> u32 {
-    10
-}
-
-fn default_annual_price() -> f64 {
-    10.0
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TechHistoryPolicy {
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
     #[serde(default)]
-    pub tier: String,
+    pub metadata_only: bool,
+}
+
+fn default_retention_days() -> u32 {
+    365
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -200,106 +169,6 @@ pub struct McpHealthResult {
     pub ok: bool,
     pub tool_count: Option<usize>,
     pub message: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminOverviewStats {
-    #[serde(default)]
-    pub total_users: u64,
-    #[serde(default)]
-    pub pro_users: u64,
-    #[serde(default)]
-    pub total_sessions: u64,
-    #[serde(default)]
-    pub active_sessions: u64,
-    #[serde(default)]
-    pub total_consents: u64,
-    #[serde(default)]
-    pub total_devices: u64,
-    #[serde(default)]
-    pub online_devices: u64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminTechnicianRecord {
-    pub email: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub plan: String,
-    #[serde(default)]
-    pub login_count: u64,
-    #[serde(default)]
-    pub last_login_at: Option<u64>,
-    #[serde(default)]
-    pub observed_ips: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminSessionAuditRecord {
-    pub code: String,
-    #[serde(default)]
-    pub status: String,
-    #[serde(default)]
-    pub owner_email: Option<String>,
-    #[serde(default)]
-    pub guest_hostname: Option<String>,
-    #[serde(default)]
-    pub technician_ip: Option<String>,
-    #[serde(default)]
-    pub guest_ip: Option<String>,
-    #[serde(default)]
-    pub created_at: u64,
-    #[serde(default)]
-    pub end_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminConsentRecord {
-    pub id: String,
-    #[serde(default)]
-    pub consent_type: String,
-    #[serde(default)]
-    pub actor_role: String,
-    #[serde(default)]
-    pub actor_email: Option<String>,
-    #[serde(default)]
-    pub client_platform: String,
-    #[serde(default)]
-    pub document_version: String,
-    #[serde(default)]
-    pub ip_address: Option<String>,
-    #[serde(default)]
-    pub server_received_at: u64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminConsentVerification {
-    #[serde(default)]
-    pub valid: bool,
-    #[serde(default)]
-    pub client_signature_valid: bool,
-    #[serde(default)]
-    pub server_receipt_valid: bool,
-    #[serde(default)]
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminBillingAccount {
-    pub email: String,
-    #[serde(default)]
-    pub plan: String,
-    #[serde(default)]
-    pub sessions_used_this_month: u32,
-    #[serde(default)]
-    pub pro_expires_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -387,11 +256,10 @@ pub struct TechState {
     pub busy_action: bool,
     pub authenticated: bool,
     pub profile: Option<TechnicianProfile>,
-    pub billing: Option<TechBillingInfo>,
-    pub apple_product_price: Option<String>,
-    pub apple_iap_busy: bool,
-    pub ms_store_product_price: Option<String>,
-    pub ms_store_iap_busy: bool,
+    pub turn_status: Option<TechnicianTurnStatus>,
+    pub turn_busy: bool,
+    pub turn_accounts: Vec<CloudflareAccountSummary>,
+    pub turn_requires_setup_banner: bool,
     pub legal: Option<TechLegalInfo>,
     pub sessions: Vec<TechSessionSummary>,
     pub history_sessions: Vec<TechSessionSummary>,
@@ -413,15 +281,6 @@ pub struct TechState {
     pub revealed_api_token: Option<(String, String)>,
     pub mcp_health: Option<McpHealthResult>,
     pub mcp_loading: bool,
-
-    // Admin Dashboard (when billing.is_admin)
-    pub admin_overview: Option<AdminOverviewStats>,
-    pub admin_users: Vec<AdminTechnicianRecord>,
-    pub admin_sessions: Vec<AdminSessionAuditRecord>,
-    pub admin_consents: Vec<AdminConsentRecord>,
-    pub admin_consent_verifications: HashMap<String, AdminConsentVerification>,
-    pub admin_billing: Vec<AdminBillingAccount>,
-    pub admin_loading: bool,
 
     // Live viewer state
     pub last_created_code: Option<String>,
@@ -481,11 +340,10 @@ impl Default for TechState {
             busy_action: false,
             authenticated: false,
             profile: None,
-            billing: None,
-            apple_product_price: None,
-            apple_iap_busy: false,
-            ms_store_product_price: None,
-            ms_store_iap_busy: false,
+            turn_status: None,
+            turn_busy: false,
+            turn_accounts: Vec::new(),
+            turn_requires_setup_banner: false,
             legal: None,
             sessions: Vec::new(),
             history_sessions: Vec::new(),
@@ -505,13 +363,6 @@ impl Default for TechState {
             revealed_api_token: None,
             mcp_health: None,
             mcp_loading: false,
-            admin_overview: None,
-            admin_users: Vec::new(),
-            admin_sessions: Vec::new(),
-            admin_consents: Vec::new(),
-            admin_consent_verifications: HashMap::new(),
-            admin_billing: Vec::new(),
-            admin_loading: false,
             last_created_code: None,
             phase: TechSessionPhase::Idle,
             active_code: String::new(),
@@ -773,39 +624,19 @@ pub enum TechCommand {
     RevokeApiToken(String),
     ConfigureAntigravityLocal,
     DismissRevealedSecrets,
-    // Billing
-    StartProUpgrade,
-    OpenBillingPortal,
-    LoadAppleProduct,
-    PurchaseApplePro,
-    RestoreApplePurchases,
-    LoadMsStoreProduct,
-    PurchaseMsStorePro,
-    RestoreMsStorePurchases,
-    RefreshMsStoreStatus,
-    // Admin Dashboard
-    LoadAdminOverview,
-    LoadAdminUsers {
-        q: String,
+    // Cloudflare TURN Onboarding
+    OpenCloudflareOAuthTurn,
+    RefreshTurnStatus,
+    ProvisionTurnWithToken {
+        api_token: String,
+        account_id: Option<String>,
     },
-    LoadAdminSessions {
-        q: String,
-        status: String,
+    SaveManualTurnKey {
+        turn_key_id: String,
+        turn_api_token: String,
     },
-    LoadAdminConsents {
-        q: String,
-    },
-    VerifyAdminConsent(String),
-    LoadAdminBilling {
-        q: String,
-    },
-    AdminGrantPro {
-        email: String,
-        days: u32,
-    },
-    AdminRevokePro {
-        email: String,
-    },
+    TestTurnKey,
+    DisconnectTurnKey,
     // Live Viewer AI Co-Pilot, UAC & User Data
     SetAiMode(AiCopilotMode),
     DecideAiApproval {
@@ -890,7 +721,7 @@ struct AuthMeJson {
     #[serde(default)]
     technician: Option<TechnicianProfile>,
     #[serde(default)]
-    billing: Option<TechBillingInfo>,
+    turn_status: Option<TechnicianTurnStatus>,
     #[serde(default)]
     legal: Option<TechLegalInfo>,
 }
@@ -909,7 +740,7 @@ struct ConsoleSnapshotJson {
     #[serde(default)]
     devices_online_count: Option<usize>,
     #[serde(default)]
-    billing: Option<TechBillingInfo>,
+    turn_status: Option<TechnicianTurnStatus>,
     #[serde(default)]
     history_policy: Option<TechHistoryPolicy>,
 }
@@ -952,37 +783,17 @@ struct CreatedTokenJson {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AdminOverviewJson {
-    stats: Option<AdminOverviewStats>,
-}
-
-#[derive(Deserialize)]
-struct AdminUsersJson {
+struct TurnStatusResJson {
     #[serde(default)]
-    users: Vec<AdminTechnicianRecord>,
-}
-
-#[derive(Deserialize)]
-struct AdminSessionsJson {
+    turn_status: Option<TechnicianTurnStatus>,
     #[serde(default)]
-    sessions: Vec<AdminSessionAuditRecord>,
-}
-
-#[derive(Deserialize)]
-struct AdminConsentsJson {
+    ice_server_count: Option<usize>,
     #[serde(default)]
-    consents: Vec<AdminConsentRecord>,
-}
-
-#[derive(Deserialize)]
-struct AdminVerifyConsentJson {
-    verification: Option<AdminConsentVerification>,
-}
-
-#[derive(Deserialize)]
-struct AdminBillingJson {
+    needs_account_selection: bool,
     #[serde(default)]
-    accounts: Vec<AdminBillingAccount>,
+    accounts: Vec<CloudflareAccountSummary>,
+    #[serde(default)]
+    error: Option<String>,
 }
 
 fn csv_escape_cell(raw: &str) -> String {
@@ -1031,7 +842,9 @@ struct CreateOrConnectResJson {
     #[serde(default)]
     session: Option<SessionInitSummary>,
     #[serde(default)]
-    billing: Option<TechBillingInfo>,
+    turn_status: Option<TechnicianTurnStatus>,
+    #[serde(default)]
+    code: Option<String>,
     #[serde(default)]
     error: Option<String>,
 }
@@ -1107,7 +920,10 @@ async fn fetch_account_snapshot(
         st.loading_account = false;
         st.authenticated = false;
         st.profile = None;
-        st.billing = None;
+        st.turn_status = None;
+        st.turn_busy = false;
+        st.turn_accounts.clear();
+        st.turn_requires_setup_banner = false;
         st.legal = None;
         st.sessions.clear();
         st.history_sessions.clear();
@@ -1115,11 +931,6 @@ async fn fetch_account_snapshot(
         st.oauth_grants.clear();
         st.oauth_clients.clear();
         st.api_tokens.clear();
-        st.admin_overview = None;
-        st.admin_users.clear();
-        st.admin_sessions.clear();
-        st.admin_consents.clear();
-        st.admin_billing.clear();
         drop(st);
         ctx.notify_state();
         return;
@@ -1157,7 +968,7 @@ async fn fetch_account_snapshot(
 
     let mut next_auth = false;
     let mut next_profile = None;
-    let mut next_billing = None;
+    let mut next_turn = None;
     let mut next_legal = None;
     let mut err_banner = None;
 
@@ -1166,7 +977,7 @@ async fn fetch_account_snapshot(
             if let Ok(me) = resp.json::<AuthMeJson>().await {
                 next_auth = me.authenticated;
                 next_profile = me.technician;
-                next_billing = me.billing;
+                next_turn = me.turn_status;
                 next_legal = me.legal;
             }
         }
@@ -1178,7 +989,7 @@ async fn fetch_account_snapshot(
         }
     }
 
-    let (sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_billing) =
+    let (sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_turn) =
         match console_res {
             Ok(r) if r.status().is_success() => match r.json::<ConsoleSnapshotJson>().await {
                 Ok(c) => {
@@ -1193,7 +1004,7 @@ async fn fetch_account_snapshot(
                         c.devices,
                         dt,
                         don,
-                        c.billing,
+                        c.turn_status,
                     )
                 }
                 Err(_) => (Vec::new(), None, None, Vec::new(), 0, 0, None),
@@ -1226,21 +1037,17 @@ async fn fetch_account_snapshot(
         _ => Vec::new(),
     };
 
-    let should_load_ms_product;
     {
         let mut st = ctx.state.lock().expect("tech state lock");
         st.loading_account = false;
         st.authenticated = next_auth;
         st.profile = next_profile;
-        let resolved_billing = console_billing.or(next_billing);
-        should_load_ms_product = crate::autostart::is_msix_packaged()
-            && st.ms_store_product_price.is_none()
-            && resolved_billing
-                .as_ref()
-                .and_then(|b| b.ms_store_pro_product_id.as_deref())
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-        st.billing = resolved_billing;
+        let resolved_turn = console_turn.or(next_turn);
+        if resolved_turn.as_ref().is_some_and(|t| t.configured) {
+            st.turn_requires_setup_banner = false;
+            st.turn_accounts.clear();
+        }
+        st.turn_status = resolved_turn;
         st.legal = next_legal;
         st.sessions = sessions;
         st.history_next_cursor = next_cursor;
@@ -1255,23 +1062,7 @@ async fn fetch_account_snapshot(
             st.status_banner = Some(msg);
         }
     }
-    if should_load_ms_product {
-        let _ = ctx.cmd_tx.send(TechCommand::LoadMsStoreProduct);
-    }
     ctx.notify_state();
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MsStoreTicketsJson {
-    #[serde(default)]
-    purchase_service_ticket: String,
-    #[serde(default)]
-    collections_service_ticket: String,
-    #[serde(default)]
-    publisher_user_id: String,
-    #[serde(default)]
-    product_id: String,
 }
 
 fn extract_api_error_message(raw: &str) -> String {
@@ -1290,124 +1081,6 @@ fn extract_api_error_message(raw: &str) -> String {
                 trimmed.to_string()
             }
         })
-}
-
-fn begin_ms_store_iap(
-    ctx: &Arc<TechBackendContext>,
-    banner: &str,
-) -> Option<(String, String, EventLoopProxy<AppEvent>)> {
-    if !crate::autostart::is_msix_packaged() {
-        return None;
-    }
-    let cfg = ctx.store.get();
-    let token = cfg.technician_token.trim().to_string();
-    if token.is_empty() {
-        return None;
-    }
-    let Some(proxy) = ctx.proxy.clone() else {
-        ctx.state.lock().expect("tech state lock").status_banner =
-            Some("Desktop UI event loop is unavailable for Microsoft Store checkout.".into());
-        ctx.notify_state();
-        return None;
-    };
-    {
-        let mut st = ctx.state.lock().expect("tech state lock");
-        if st.ms_store_iap_busy {
-            return None;
-        }
-        let configured = st
-            .billing
-            .as_ref()
-            .map(|b| {
-                b.ms_store_iap_configured
-                    && b.ms_store_pro_product_id
-                        .as_deref()
-                        .map(|s| !s.trim().is_empty())
-                        .unwrap_or(false)
-            })
-            .unwrap_or(false);
-        if !configured {
-            st.status_banner = Some(
-                "Microsoft Store in-app billing is not enabled on this server yet.".into(),
-            );
-            drop(st);
-            ctx.notify_state();
-            return None;
-        }
-        st.ms_store_iap_busy = true;
-        st.status_banner = Some(banner.to_string());
-    }
-    ctx.notify_state();
-    Some((cfg.server_url.trim_end_matches('/').to_string(), token, proxy))
-}
-
-async fn fetch_ms_store_tickets(
-    client: &reqwest::Client,
-    base: &str,
-    token: &str,
-) -> Result<MsStoreTicketsJson, String> {
-    let resp = client
-        .post(format!("{base}/api/billing/microsoft/ticket"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({}))
-        .send()
-        .await
-        .map_err(|e| format!("Network error requesting Microsoft Store ticket: {e}"))?;
-    if !resp.status().is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(extract_api_error_message(&body));
-    }
-    let tickets = resp
-        .json::<MsStoreTicketsJson>()
-        .await
-        .map_err(|e| format!("Invalid Microsoft Store ticket response: {e}"))?;
-    if tickets.product_id.trim().is_empty() || tickets.publisher_user_id.trim().is_empty() {
-        return Err("Server returned incomplete Microsoft Store ticket metadata.".into());
-    }
-    Ok(tickets)
-}
-
-async fn verify_ms_store_keys_with_server(
-    ctx: &Arc<TechBackendContext>,
-    client: &reqwest::Client,
-    base: &str,
-    token: &str,
-    purchase_id_key: Option<String>,
-    collections_id_key: Option<String>,
-    success_banner: &str,
-    error_prefix: &str,
-) {
-    match client
-        .post(format!("{base}/api/billing/microsoft/verify"))
-        .bearer_auth(token)
-        .json(&serde_json::json!({
-            "purchaseIdKey": purchase_id_key,
-            "collectionsIdKey": collections_id_key,
-        }))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => {
-            if let Ok(v) = r.json::<serde_json::Value>().await {
-                if let Some(b_val) = v.get("billing") {
-                    if let Ok(parsed) = serde_json::from_value::<TechBillingInfo>(b_val.clone()) {
-                        ctx.state.lock().expect("tech state lock").billing = Some(parsed);
-                    }
-                }
-            }
-            ctx.state.lock().expect("tech state lock").status_banner =
-                Some(success_banner.to_string());
-        }
-        Ok(r) => {
-            let txt = r.text().await.unwrap_or_default();
-            ctx.state.lock().expect("tech state lock").status_banner =
-                Some(format!("{error_prefix}: {}", extract_api_error_message(&txt)));
-        }
-        Err(e) => {
-            ctx.state.lock().expect("tech state lock").status_banner =
-                Some(format!("{error_prefix}: network error ({e})"));
-        }
-    }
 }
 
 async fn fetch_sessions_only(ctx: &Arc<TechBackendContext>, client: &reqwest::Client) {
@@ -1719,9 +1392,6 @@ pub fn spawn_tech_backend(
                                             }
                                             st.sessions.retain(|s| s.code != summary.code);
                                             st.sessions.insert(0, summary);
-                                            if let Some(ref b) = data.billing {
-                                                st.billing = Some(b.clone());
-                                            }
                                         }
                                         ctx.notify_state();
                                         if open_viewer {
@@ -1735,11 +1405,23 @@ pub fn spawn_tech_backend(
                                     }
                                 }
                             }
+                            let is_turn_req = status.as_u16() == 412
+                                || parsed
+                                    .as_ref()
+                                    .and_then(|d| d.code.as_deref())
+                                    == Some("TURN_REQUIRED");
                             let msg = parsed
-                                .and_then(|d| d.error)
+                                .as_ref()
+                                .and_then(|d| d.error.clone())
                                 .unwrap_or_else(|| format!("Create session failed (HTTP {status})"));
                             let mut st = ctx.state.lock().expect("tech state lock");
                             st.busy_action = false;
+                            if is_turn_req {
+                                st.turn_requires_setup_banner = true;
+                                if let Some(ts) = parsed.and_then(|d| d.turn_status) {
+                                    st.turn_status = Some(ts);
+                                }
+                            }
                             st.status_banner = Some(msg);
                         }
                         Err(e) => {
@@ -1810,9 +1492,6 @@ pub fn spawn_tech_backend(
                                         {
                                             let mut st = ctx.state.lock().expect("tech state lock");
                                             st.busy_action = false;
-                                            if let Some(ref b) = data.billing {
-                                                st.billing = Some(b.clone());
-                                            }
                                         }
                                         let _ = ctx.cmd_tx.send(TechCommand::OpenSession {
                                             code: sess.code.clone(),
@@ -1823,11 +1502,23 @@ pub fn spawn_tech_backend(
                                     }
                                 }
                             }
+                            let is_turn_req = status.as_u16() == 412
+                                || parsed
+                                    .as_ref()
+                                    .and_then(|d| d.code.as_deref())
+                                    == Some("TURN_REQUIRED");
                             let msg = parsed
-                                .and_then(|d| d.error)
+                                .as_ref()
+                                .and_then(|d| d.error.clone())
                                 .unwrap_or_else(|| format!("Device wake failed (HTTP {status})"));
                             let mut st = ctx.state.lock().expect("tech state lock");
                             st.busy_action = false;
+                            if is_turn_req {
+                                st.turn_requires_setup_banner = true;
+                                if let Some(ts) = parsed.and_then(|d| d.turn_status) {
+                                    st.turn_status = Some(ts);
+                                }
+                            }
                             st.status_banner = Some(msg);
                         }
                         Err(e) => {
@@ -2548,519 +2239,54 @@ pub fn spawn_tech_backend(
                     ctx.notify_state();
                 }
 
-                TechCommand::StartProUpgrade => {
-                    if crate::autostart::is_store_packaged() {
-                        ctx.state.lock().expect("tech state lock").status_banner = Some(
-                            "Web checkout is unavailable inside App Store editions. Use the in-app Store subscription controls or manage your plan from your Store account.".into(),
-                        );
-                        ctx.notify_state();
-                        continue;
-                    }
+                TechCommand::OpenCloudflareOAuthTurn => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
                     }
                     let base = cfg.server_url.trim_end_matches('/');
-                    let (use_stripe, is_rest) = {
-                        let st = ctx.state.lock().expect("tech state lock");
-                        let b = st.billing.as_ref();
-                        (
-                            b.map(|x| x.stripe_configured).unwrap_or(false),
-                            b.and_then(|x| x.paypal_checkout_mode.as_deref()) == Some("rest"),
-                        )
-                    };
-                    let endpoint = if use_stripe {
-                        format!("{base}/api/billing/stripe/checkout")
-                    } else if is_rest {
-                        format!("{base}/api/billing/paypal/create-order")
-                    } else {
-                        format!("{base}/api/billing/paypal/standard-checkout")
-                    };
-                    let provider_name = if use_stripe { "Stripe Checkout" } else { "PayPal checkout" };
-                    match client
-                        .post(&endpoint)
-                        .bearer_auth(&cfg.technician_token)
-                        .json(&serde_json::json!({}))
-                        .send()
-                        .await
-                    {
-                        Ok(r) if r.status().is_success() => {
-                            if let Ok(v) = r.json::<serde_json::Value>().await {
-                                let url = v
-                                    .get("approveUrl")
-                                    .or_else(|| v.get("checkoutUrl"))
-                                    .and_then(|u| u.as_str());
-                                if let Some(u) = url {
-                                    let _ = open::that(u);
-                                    ctx.state.lock().expect("tech state lock").status_banner = Some(
-                                        format!("Opened {provider_name} in your browser. Click Refresh Status after subscribing."),
-                                    );
-                                }
-                            }
-                        }
-                        Ok(r) => {
-                            let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("Unable to start {provider_name}: {txt}"));
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("Network error starting checkout: {e}"));
-                        }
-                    }
+                    let encoded_tok: String = url::form_urlencoded::byte_serialize(
+                        cfg.technician_token.trim().as_bytes(),
+                    )
+                    .collect();
+                    let url = format!(
+                        "{base}/api/turn/cloudflare/oauth/start?return_to=desktop&token={encoded_tok}"
+                    );
+                    let _ = open::that(url);
+                    ctx.state.lock().expect("tech state lock").status_banner = Some(
+                        "Opened 1-click Cloudflare OAuth in your browser. Finish approving in Cloudflare, then click Refresh Status here.".into(),
+                    );
                     ctx.notify_state();
                 }
 
-                TechCommand::OpenBillingPortal => {
-                    if crate::autostart::is_store_packaged() {
-                        ctx.state.lock().expect("tech state lock").status_banner = Some(
-                            "External billing portal is unavailable inside App Store editions. Manage your plan in your Store account settings.".into(),
-                        );
-                        ctx.notify_state();
-                        continue;
-                    }
+                TechCommand::RefreshTurnStatus => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
                     }
                     let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").turn_busy = true;
+                    ctx.notify_state();
                     match client
-                        .post(format!("{base}/api/billing/stripe/portal"))
+                        .get(format!("{base}/api/turn/cloudflare/status"))
                         .bearer_auth(&cfg.technician_token)
-                        .json(&serde_json::json!({}))
                         .send()
                         .await
                     {
                         Ok(r) if r.status().is_success() => {
-                            if let Ok(v) = r.json::<serde_json::Value>().await {
-                                if let Some(u) = v.get("portalUrl").and_then(|u| u.as_str()) {
-                                    let _ = open::that(u);
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some("Opened Stripe billing portal in your browser.".into());
+                            if let Ok(parsed) = r.json::<TurnStatusResJson>().await {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                if let Some(ts) = parsed.turn_status {
+                                    if ts.configured {
+                                        st.turn_requires_setup_banner = false;
+                                        st.turn_accounts.clear();
+                                        st.status_banner = Some(
+                                            "Cloudflare Realtime TURN key connected and active.".into(),
+                                        );
+                                    }
+                                    st.turn_status = Some(ts);
                                 }
                             }
-                        }
-                        Ok(r) => {
-                            let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("Unable to open billing portal: {txt}"));
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("Network error opening billing portal: {e}"));
-                        }
-                    }
-                    ctx.notify_state();
-                }
-
-                TechCommand::LoadAppleProduct => {
-                    if !crate::autostart::is_mas_sandboxed() {
-                        continue;
-                    }
-                    let product_id = ctx
-                        .state
-                        .lock()
-                        .expect("tech state lock")
-                        .billing
-                        .as_ref()
-                        .and_then(|b| b.apple_product_id.clone())
-                        .unwrap_or_else(|| "com.kabronkline.deskbridge.pro.annual".to_string());
-                    if let Ok(info) =
-                        tokio::task::spawn_blocking(move || crate::mas_storekit::fetch_product(&product_id)).await
-                    {
-                        if info.ok {
-                            ctx.state.lock().expect("tech state lock").apple_product_price =
-                                info.display_price;
-                            ctx.notify_state();
-                        }
-                    }
-                }
-
-                TechCommand::PurchaseApplePro => {
-                    if !crate::autostart::is_mas_sandboxed() {
-                        continue;
-                    }
-                    let cfg = ctx.store.get();
-                    if cfg.technician_token.trim().is_empty() {
-                        continue;
-                    }
-                    let (product_id, app_token) = {
-                        let mut st = ctx.state.lock().expect("tech state lock");
-                        if st.apple_iap_busy {
-                            continue;
-                        }
-                        st.apple_iap_busy = true;
-                        st.status_banner = Some("Opening Mac App Store purchase prompt...".into());
-                        let pid = st
-                            .billing
-                            .as_ref()
-                            .and_then(|b| b.apple_product_id.clone())
-                            .unwrap_or_else(|| "com.kabronkline.deskbridge.pro.annual".to_string());
-                        let tok = st
-                            .billing
-                            .as_ref()
-                            .and_then(|b| b.apple_app_account_token.clone());
-                        (pid, tok)
-                    };
-                    ctx.notify_state();
-
-                    let res = tokio::task::spawn_blocking(move || {
-                        crate::mas_storekit::purchase(&product_id, app_token.as_deref())
-                    })
-                    .await;
-
-                    match res {
-                        Ok(pr) if pr.ok => {
-                            if let Some(jws) = pr.jws {
-                                let base = cfg.server_url.trim_end_matches('/');
-                                match client
-                                    .post(format!("{base}/api/billing/apple/verify"))
-                                    .bearer_auth(&cfg.technician_token)
-                                    .json(&serde_json::json!({ "signedTransactionInfo": jws }))
-                                    .send()
-                                    .await
-                                {
-                                    Ok(r) if r.status().is_success() => {
-                                        if let Some(tx_id) = pr.transaction_id {
-                                            let _ = tokio::task::spawn_blocking(move || {
-                                                crate::mas_storekit::finish_transaction(&tx_id);
-                                            })
-                                            .await;
-                                        }
-                                        if let Ok(v) = r.json::<serde_json::Value>().await {
-                                            if let Some(b_val) = v.get("billing") {
-                                                if let Ok(parsed) =
-                                                    serde_json::from_value::<TechBillingInfo>(b_val.clone())
-                                                {
-                                                    ctx.state.lock().expect("tech state lock").billing =
-                                                        Some(parsed);
-                                                }
-                                            }
-                                        }
-                                        ctx.state.lock().expect("tech state lock").status_banner =
-                                            Some("DeskBridge Pro is now active on your account!".into());
-                                    }
-                                    Ok(r) => {
-                                        let txt = r.text().await.unwrap_or_default();
-                                        ctx.state.lock().expect("tech state lock").status_banner = Some(format!(
-                                            "Purchase succeeded, but server sync failed: {txt}. Click Restore Purchases to retry."
-                                        ));
-                                    }
-                                    Err(e) => {
-                                        ctx.state.lock().expect("tech state lock").status_banner = Some(format!(
-                                            "Purchase succeeded, but network sync failed: {e}. Click Restore Purchases to retry."
-                                        ));
-                                    }
-                                }
-                            }
-                        }
-                        Ok(pr) => {
-                            if pr.status.as_deref() != Some("cancelled") {
-                                let msg = pr
-                                    .message
-                                    .or(pr.error)
-                                    .unwrap_or_else(|| "Unable to complete Mac App Store purchase.".into());
-                                ctx.state.lock().expect("tech state lock").status_banner = Some(msg);
-                            } else {
-                                ctx.state.lock().expect("tech state lock").status_banner = None;
-                            }
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("StoreKit error: {e}"));
-                        }
-                    }
-                    ctx.state.lock().expect("tech state lock").apple_iap_busy = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::RestoreApplePurchases => {
-                    if !crate::autostart::is_mas_sandboxed() {
-                        continue;
-                    }
-                    let cfg = ctx.store.get();
-                    if cfg.technician_token.trim().is_empty() {
-                        continue;
-                    }
-                    let product_id = {
-                        let mut st = ctx.state.lock().expect("tech state lock");
-                        if st.apple_iap_busy {
-                            continue;
-                        }
-                        st.apple_iap_busy = true;
-                        st.status_banner = Some("Checking Mac App Store purchases...".into());
-                        st.billing
-                            .as_ref()
-                            .and_then(|b| b.apple_product_id.clone())
-                            .unwrap_or_else(|| "com.kabronkline.deskbridge.pro.annual".to_string())
-                    };
-                    ctx.notify_state();
-
-                    let res = tokio::task::spawn_blocking(move || {
-                        crate::mas_storekit::restore(&product_id)
-                    })
-                    .await;
-
-                    match res {
-                        Ok(pr) if pr.ok => {
-                            if let Some(jws) = pr.jws {
-                                let base = cfg.server_url.trim_end_matches('/');
-                                match client
-                                    .post(format!("{base}/api/billing/apple/verify"))
-                                    .bearer_auth(&cfg.technician_token)
-                                    .json(&serde_json::json!({ "signedTransactionInfo": jws }))
-                                    .send()
-                                    .await
-                                {
-                                    Ok(r) if r.status().is_success() => {
-                                        if let Ok(v) = r.json::<serde_json::Value>().await {
-                                            if let Some(b_val) = v.get("billing") {
-                                                if let Ok(parsed) =
-                                                    serde_json::from_value::<TechBillingInfo>(b_val.clone())
-                                                {
-                                                    ctx.state.lock().expect("tech state lock").billing =
-                                                        Some(parsed);
-                                                }
-                                            }
-                                        }
-                                        ctx.state.lock().expect("tech state lock").status_banner =
-                                            Some("Your DeskBridge Pro subscription has been restored.".into());
-                                    }
-                                    Ok(r) => {
-                                        let txt = r.text().await.unwrap_or_default();
-                                        ctx.state.lock().expect("tech state lock").status_banner =
-                                            Some(format!("Failed verifying restored purchase: {txt}"));
-                                    }
-                                    Err(e) => {
-                                        ctx.state.lock().expect("tech state lock").status_banner =
-                                            Some(format!("Network error restoring purchase: {e}"));
-                                    }
-                                }
-                            }
-                        }
-                        Ok(pr) => {
-                            let msg = pr
-                                .message
-                                .or(pr.error)
-                                .unwrap_or_else(|| "No active Mac App Store subscription found.".into());
-                            ctx.state.lock().expect("tech state lock").status_banner = Some(msg);
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("StoreKit restore error: {e}"));
-                        }
-                    }
-                    ctx.state.lock().expect("tech state lock").apple_iap_busy = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::LoadMsStoreProduct => {
-                    if !crate::autostart::is_msix_packaged() {
-                        continue;
-                    }
-                    let Some(proxy) = ctx.proxy.clone() else {
-                        continue;
-                    };
-                    let product_id = ctx
-                        .state
-                        .lock()
-                        .expect("tech state lock")
-                        .billing
-                        .as_ref()
-                        .and_then(|b| b.ms_store_pro_product_id.clone())
-                        .unwrap_or_default();
-                    if product_id.trim().is_empty() {
-                        continue;
-                    }
-                    if let Ok(Ok(info)) = tokio::task::spawn_blocking(move || {
-                        crate::msix_store::send_ui_request(
-                            &proxy,
-                            std::time::Duration::from_secs(20),
-                            |reply| crate::msix_store::MsStoreUiRequest::FetchProduct {
-                                product_id,
-                                reply,
-                            },
-                        )
-                    })
-                    .await
-                    {
-                        if info.found && !info.display_price.trim().is_empty() {
-                            ctx.state
-                                .lock()
-                                .expect("tech state lock")
-                                .ms_store_product_price = Some(info.display_price);
-                            ctx.notify_state();
-                        }
-                    }
-                }
-
-                TechCommand::PurchaseMsStorePro => {
-                    let Some((base, token, proxy)) = begin_ms_store_iap(
-                        &ctx,
-                        "Preparing Microsoft Store subscription prompt...",
-                    ) else {
-                        continue;
-                    };
-
-                    match fetch_ms_store_tickets(&client, &base, &token).await {
-                        Ok(tickets) => {
-                            let res = tokio::task::spawn_blocking(move || {
-                                crate::msix_store::send_ui_request(
-                                    &proxy,
-                                    std::time::Duration::from_secs(180),
-                                    |reply| crate::msix_store::MsStoreUiRequest::PurchaseAndFetchKeys {
-                                        product_id: tickets.product_id,
-                                        purchase_ticket: tickets.purchase_service_ticket,
-                                        collections_ticket: tickets.collections_service_ticket,
-                                        publisher_user_id: tickets.publisher_user_id,
-                                        reply,
-                                    },
-                                )
-                            })
-                            .await;
-
-                            match res {
-                                Ok(Ok(outcome))
-                                    if outcome.status == "purchased"
-                                        || outcome.status == "already_purchased" =>
-                                {
-                                    if outcome.purchase_id_key.is_some()
-                                        || outcome.collections_id_key.is_some()
-                                    {
-                                        verify_ms_store_keys_with_server(
-                                            &ctx,
-                                            &client,
-                                            &base,
-                                            &token,
-                                            outcome.purchase_id_key,
-                                            outcome.collections_id_key,
-                                            "DeskBridge Pro is now active via Microsoft Store!",
-                                            "Purchase succeeded, but server sync failed (click Restore Purchases to retry)",
-                                        )
-                                        .await;
-                                    } else {
-                                        ctx.state.lock().expect("tech state lock").status_banner =
-                                            Some(outcome.error.unwrap_or_else(|| {
-                                                "Purchase succeeded, but Microsoft Store ID keys were unavailable. Click Restore Purchases to retry.".into()
-                                            }));
-                                    }
-                                }
-                                Ok(Ok(outcome)) if outcome.status == "cancelled" => {
-                                    ctx.state.lock().expect("tech state lock").status_banner = None;
-                                }
-                                Ok(Ok(outcome)) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(outcome.error.unwrap_or_else(|| {
-                                            "Unable to complete Microsoft Store purchase.".into()
-                                        }));
-                                }
-                                Ok(Err(e)) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(e);
-                                }
-                                Err(e) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(format!("Microsoft Store purchase error: {e}"));
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner = Some(e);
-                        }
-                    }
-
-                    ctx.state.lock().expect("tech state lock").ms_store_iap_busy = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::RestoreMsStorePurchases => {
-                    let Some((base, token, proxy)) =
-                        begin_ms_store_iap(&ctx, "Checking Microsoft Store entitlements...")
-                    else {
-                        continue;
-                    };
-
-                    match fetch_ms_store_tickets(&client, &base, &token).await {
-                        Ok(tickets) => {
-                            let res = tokio::task::spawn_blocking(move || {
-                                crate::msix_store::send_ui_request(
-                                    &proxy,
-                                    std::time::Duration::from_secs(60),
-                                    |reply| crate::msix_store::MsStoreUiRequest::FetchKeys {
-                                        purchase_ticket: tickets.purchase_service_ticket,
-                                        collections_ticket: tickets.collections_service_ticket,
-                                        publisher_user_id: tickets.publisher_user_id,
-                                        reply,
-                                    },
-                                )
-                            })
-                            .await;
-
-                            match res {
-                                Ok(Ok(keys)) if keys.ok => {
-                                    verify_ms_store_keys_with_server(
-                                        &ctx,
-                                        &client,
-                                        &base,
-                                        &token,
-                                        keys.purchase_id_key,
-                                        keys.collections_id_key,
-                                        "Your Microsoft Store DeskBridge Pro subscription has been restored.",
-                                        "Failed verifying Microsoft Store entitlement",
-                                    )
-                                    .await;
-                                }
-                                Ok(Ok(keys)) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(keys.error.unwrap_or_else(|| {
-                                            "No active Microsoft Store DeskBridge Pro entitlement found.".into()
-                                        }));
-                                }
-                                Ok(Err(e)) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(e);
-                                }
-                                Err(e) => {
-                                    ctx.state.lock().expect("tech state lock").status_banner =
-                                        Some(format!("Microsoft Store restore error: {e}"));
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            ctx.state.lock().expect("tech state lock").status_banner = Some(e);
-                        }
-                    }
-
-                    ctx.state.lock().expect("tech state lock").ms_store_iap_busy = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::RefreshMsStoreStatus => {
-                    let cfg = ctx.store.get();
-                    if cfg.technician_token.trim().is_empty() {
-                        continue;
-                    }
-                    let base = cfg.server_url.trim_end_matches('/');
-                    match client
-                        .post(format!("{base}/api/billing/microsoft/refresh"))
-                        .bearer_auth(&cfg.technician_token)
-                        .json(&serde_json::json!({}))
-                        .send()
-                        .await
-                    {
-                        Ok(r) if r.status().is_success() => {
-                            if let Ok(v) = r.json::<serde_json::Value>().await {
-                                if let Some(b_val) = v.get("billing") {
-                                    if let Ok(parsed) =
-                                        serde_json::from_value::<TechBillingInfo>(b_val.clone())
-                                    {
-                                        ctx.state.lock().expect("tech state lock").billing =
-                                            Some(parsed);
-                                    }
-                                }
-                            }
-                            ctx.state.lock().expect("tech state lock").status_banner =
-                                Some("Synced Microsoft Store subscription status.".into());
                         }
                         Ok(r) => {
                             let txt = r.text().await.unwrap_or_default();
@@ -3069,138 +2295,216 @@ pub fn spawn_tech_backend(
                         }
                         Err(e) => {
                             ctx.state.lock().expect("tech state lock").status_banner =
-                                Some(format!("Network error syncing Microsoft Store status: {e}"));
+                                Some(format!("Network error checking TURN status: {e}"));
                         }
                     }
+                    ctx.state.lock().expect("tech state lock").turn_busy = false;
                     ctx.notify_state();
                 }
 
-                TechCommand::LoadAdminOverview => {
+                TechCommand::ProvisionTurnWithToken {
+                    api_token,
+                    account_id,
+                } => {
                     let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    if let Ok(r) = client.get(format!("{base}/api/admin/overview")).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminOverviewJson>().await {
-                                ctx.state.lock().expect("tech state lock").admin_overview = d.stats;
-                                ctx.notify_state();
-                            }
-                        }
+                    if cfg.technician_token.trim().is_empty() || api_token.trim().is_empty() {
+                        continue;
                     }
-                }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.turn_busy = true;
+                        st.status_banner = None;
+                    }
+                    ctx.notify_state();
 
-                TechCommand::LoadAdminUsers { q } => {
-                    let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    let enc: String = url::form_urlencoded::byte_serialize(q.trim().as_bytes()).collect();
-                    let mut url_str = format!("{base}/api/admin/users?limit=50");
-                    if !enc.is_empty() { url_str.push_str(&format!("&q={enc}")); }
-                    ctx.state.lock().expect("tech state lock").admin_loading = true;
-                    ctx.notify_state();
-                    if let Ok(r) = client.get(&url_str).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminUsersJson>().await {
-                                ctx.state.lock().expect("tech state lock").admin_users = d.users;
-                            }
-                        }
-                    }
-                    ctx.state.lock().expect("tech state lock").admin_loading = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::LoadAdminSessions { q, status } => {
-                    let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    let enc: String = url::form_urlencoded::byte_serialize(q.trim().as_bytes()).collect();
-                    let mut url_str = format!("{base}/api/admin/sessions?limit=50");
-                    if !enc.is_empty() { url_str.push_str(&format!("&q={enc}")); }
-                    if !status.is_empty() && status != "all" {
-                        url_str.push_str(&format!("&status={status}"));
-                    }
-                    ctx.state.lock().expect("tech state lock").admin_loading = true;
-                    ctx.notify_state();
-                    if let Ok(r) = client.get(&url_str).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminSessionsJson>().await {
-                                ctx.state.lock().expect("tech state lock").admin_sessions = d.sessions;
-                            }
-                        }
-                    }
-                    ctx.state.lock().expect("tech state lock").admin_loading = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::LoadAdminConsents { q } => {
-                    let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    let enc: String = url::form_urlencoded::byte_serialize(q.trim().as_bytes()).collect();
-                    let mut url_str = format!("{base}/api/admin/consents?limit=50");
-                    if !enc.is_empty() { url_str.push_str(&format!("&q={enc}")); }
-                    ctx.state.lock().expect("tech state lock").admin_loading = true;
-                    ctx.notify_state();
-                    if let Ok(r) = client.get(&url_str).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminConsentsJson>().await {
-                                ctx.state.lock().expect("tech state lock").admin_consents = d.consents;
-                            }
-                        }
-                    }
-                    ctx.state.lock().expect("tech state lock").admin_loading = false;
-                    ctx.notify_state();
-                }
-
-                TechCommand::VerifyAdminConsent(id) => {
-                    let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    if let Ok(r) = client.get(format!("{base}/api/admin/consents/{id}/verify")).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminVerifyConsentJson>().await {
-                                if let Some(v) = d.verification {
-                                    ctx.state.lock().expect("tech state lock").admin_consent_verifications.insert(id, v);
-                                    ctx.notify_state();
+                    let payload = if let Some(aid) = account_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        serde_json::json!({ "apiToken": api_token.trim(), "accountId": aid })
+                    } else {
+                        serde_json::json!({ "apiToken": api_token.trim() })
+                    };
+                    match client
+                        .post(format!("{base}/api/turn/cloudflare/provision-token"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&payload)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            match r.json::<TurnStatusResJson>().await {
+                                Ok(parsed) if parsed.needs_account_selection => {
+                                    let mut st = ctx.state.lock().expect("tech state lock");
+                                    st.turn_accounts = parsed.accounts;
+                                    st.status_banner = Some(parsed.error.unwrap_or_else(|| {
+                                        "Choose which Cloudflare account should host your TURN key.".into()
+                                    }));
+                                }
+                                Ok(parsed) => {
+                                    let mut st = ctx.state.lock().expect("tech state lock");
+                                    st.turn_accounts.clear();
+                                    st.turn_requires_setup_banner = false;
+                                    if let Some(ts) = parsed.turn_status {
+                                        st.turn_status = Some(ts);
+                                    }
+                                    st.status_banner = Some(
+                                        "Cloudflare TURN key created and verified! Temporary token discarded.".into(),
+                                    );
+                                }
+                                Err(e) => {
+                                    ctx.state.lock().expect("tech state lock").status_banner =
+                                        Some(format!("Invalid TURN response: {e}"));
                                 }
                             }
                         }
-                    }
-                }
-
-                TechCommand::LoadAdminBilling { q } => {
-                    let cfg = ctx.store.get();
-                    let base = cfg.server_url.trim_end_matches('/');
-                    let enc: String = url::form_urlencoded::byte_serialize(q.trim().as_bytes()).collect();
-                    let mut url_str = format!("{base}/api/admin/billing?limit=50");
-                    if !enc.is_empty() { url_str.push_str(&format!("&q={enc}")); }
-                    if let Ok(r) = client.get(&url_str).bearer_auth(&cfg.technician_token).send().await {
-                        if r.status().is_success() {
-                            if let Ok(d) = r.json::<AdminBillingJson>().await {
-                                ctx.state.lock().expect("tech state lock").admin_billing = d.accounts;
-                                ctx.notify_state();
-                            }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Network error provisioning TURN key: {e}"));
                         }
                     }
+                    ctx.state.lock().expect("tech state lock").turn_busy = false;
+                    ctx.notify_state();
                 }
 
-                TechCommand::AdminGrantPro { email, days } => {
+                TechCommand::SaveManualTurnKey {
+                    turn_key_id,
+                    turn_api_token,
+                } => {
                     let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
                     let base = cfg.server_url.trim_end_matches('/');
-                    let _ = client
-                        .post(format!("{base}/api/admin/billing/grant"))
+                    {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.turn_busy = true;
+                        st.status_banner = None;
+                    }
+                    ctx.notify_state();
+
+                    match client
+                        .post(format!("{base}/api/turn/cloudflare/manual"))
                         .bearer_auth(&cfg.technician_token)
-                        .json(&serde_json::json!({ "email": email.trim(), "days": days }))
+                        .json(&serde_json::json!({
+                            "turnKeyId": turn_key_id.trim(),
+                            "turnApiToken": turn_api_token.trim(),
+                        }))
                         .send()
-                        .await;
-                    let _ = ctx.cmd_tx.send(TechCommand::LoadAdminBilling { q: String::new() });
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<TurnStatusResJson>().await {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                st.turn_accounts.clear();
+                                st.turn_requires_setup_banner = false;
+                                if let Some(ts) = parsed.turn_status {
+                                    st.turn_status = Some(ts);
+                                }
+                                let cnt = parsed.ice_server_count.unwrap_or(0);
+                                st.status_banner = Some(format!(
+                                    "Verified and linked Cloudflare TURN key ({cnt} ICE servers)."
+                                ));
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Network error saving manual TURN key: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").turn_busy = false;
+                    ctx.notify_state();
                 }
 
-                TechCommand::AdminRevokePro { email } => {
+                TechCommand::TestTurnKey => {
                     let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
                     let base = cfg.server_url.trim_end_matches('/');
-                    let _ = client
-                        .post(format!("{base}/api/admin/billing/revoke"))
+                    ctx.state.lock().expect("tech state lock").turn_busy = true;
+                    ctx.notify_state();
+
+                    match client
+                        .post(format!("{base}/api/turn/cloudflare/test"))
                         .bearer_auth(&cfg.technician_token)
-                        .json(&serde_json::json!({ "email": email.trim() }))
+                        .json(&serde_json::json!({}))
                         .send()
-                        .await;
-                    let _ = ctx.cmd_tx.send(TechCommand::LoadAdminBilling { q: String::new() });
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<TurnStatusResJson>().await {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                if let Some(ts) = parsed.turn_status {
+                                    st.turn_status = Some(ts);
+                                }
+                                let cnt = parsed.ice_server_count.unwrap_or(0);
+                                st.status_banner = Some(format!(
+                                    "Live Cloudflare TURN check passed ({cnt} ICE server entries)."
+                                ));
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Live TURN test error: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").turn_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::DisconnectTurnKey => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").turn_busy = true;
+                    ctx.notify_state();
+
+                    match client
+                        .delete(format!("{base}/api/turn/cloudflare"))
+                        .bearer_auth(&cfg.technician_token)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<TurnStatusResJson>().await {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                st.turn_accounts.clear();
+                                if let Some(ts) = parsed.turn_status {
+                                    st.turn_status = Some(ts);
+                                }
+                                st.status_banner = Some(
+                                    "Removed Cloudflare TURN key from your DeskBridge account.".into(),
+                                );
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Failed disconnecting TURN key: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").turn_busy = false;
+                    ctx.notify_state();
                 }
 
                 TechCommand::SetAiMode(mode) => {

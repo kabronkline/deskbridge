@@ -6,12 +6,11 @@ This directory contains the entitlements and documentation for publishing the Pu
 
 | Capability | Mac App Store (Sandboxed) | Direct Download (Developer ID `.dmg`) |
 | --- | --- | --- |
-| Technician Console (all 5 tabs, live viewer, E2EE, AI/MCP bridge) | Full | Full |
+| Technician Console (all tabs, live viewer, E2EE, BYO Cloudflare TURN, AI/MCP bridge) | Full | Full |
 | Guest Screen Sharing (view, annotations, chat, file transfer) | Full (Screen Recording permission) | Full |
 | Guest Unattended Remote Mouse/Keyboard Injection (`CGEventPost`) | Restricted by macOS App Sandbox | Full (Accessibility permission) |
 | Start at Login (`~/Library/LaunchAgents`) | Disabled (App Sandbox) | Supported |
 | In-app Self-Updater | Disabled (handled by Mac App Store) | Enabled |
-| External PayPal Upgrade Checkout Button | Hidden (Guideline 3.1.1) | Enabled |
 | Local `~/.gemini/config/mcp_config.json` auto-write | Copies `agy` command & JSON (Sandbox) | 1-click auto-write |
 
 Runtime detection in `desktop/src/autostart.rs` (`is_mas_sandboxed()`) activates automatically when running inside App Sandbox (`APP_SANDBOX_CONTAINER_ID`), when `Contents/_MASReceipt/receipt` exists, or when compiled with `--features mac-app-store`.

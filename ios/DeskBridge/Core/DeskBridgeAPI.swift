@@ -10,7 +10,7 @@ public struct AuthProvidersInfo: Codable, Sendable, Equatable {
 public struct AuthMeResponse: Codable, Sendable {
     public let authenticated: Bool
     public let technician: TechnicianProfile?
-    public let billing: TechnicianBillingStatus?
+    public let turnStatus: TechnicianTurnStatus?
     public let legal: LegalConsentStatus?
     public let authProviders: AuthProvidersInfo?
 }
@@ -28,13 +28,12 @@ public struct ConsoleSnapshotResponse: Codable, Sendable {
     public let devices: [UnattendedDevice]
     public let devicesTotalCount: Int?
     public let devicesOnlineCount: Int?
-    public let billing: TechnicianBillingStatus?
+    public let turnStatus: TechnicianTurnStatus?
     public let historyPolicy: SessionHistoryPolicy?
 }
 
 public struct CreateSessionResponse: Codable, Sendable {
     public let session: SessionInfo
-    public let billing: TechnicianBillingStatus?
     public let joinUrl: String
     public let codeEntryUrl: String?
     public let protocolUrl: String?
@@ -42,7 +41,15 @@ public struct CreateSessionResponse: Codable, Sendable {
 
 public struct ConnectDeviceResponse: Codable, Sendable {
     public let session: SessionInfo
-    public let billing: TechnicianBillingStatus?
+}
+
+public struct TurnStatusResponse: Codable, Sendable {
+    public let turnStatus: TechnicianTurnStatus?
+    public let pendingAccounts: [CloudflareAccountSummary]?
+    public let iceServerCount: Int?
+    public let needsAccountSelection: Bool?
+    public let accounts: [CloudflareAccountSummary]?
+    public let error: String?
 }
 
 public struct PublicSessionCheck: Codable, Sendable {
@@ -62,7 +69,6 @@ public struct SessionHistoryResponse: Codable, Sendable {
     public let sessions: [SessionSummary]
     public let nextCursor: Int64?
     public let hasMore: Bool?
-    public let proRequiredForFullHistory: Bool?
 }
 
 private struct ConsentReceiptResponse: Codable {
@@ -77,13 +83,14 @@ private struct ServerErrorBody: Codable {
     let error: String?
     let code: String?
     let legalVersion: String?
+    let turnStatus: TechnicianTurnStatus?
 }
 
 public enum APIError: Error, LocalizedError, Equatable {
     case invalidURL
     case unauthorized
     case legalConsentRequired(message: String, version: String?)
-    case quotaExceeded(message: String)
+    case turnRequired(message: String, turnStatus: TechnicianTurnStatus?)
     case serverError(status: Int, message: String)
     case invalidResponse
 
@@ -95,7 +102,7 @@ public enum APIError: Error, LocalizedError, Equatable {
             return "Your Technician sign-in expired. Please sign in again."
         case .legalConsentRequired(let message, _):
             return message
-        case .quotaExceeded(let message):
+        case .turnRequired(let message, _):
             return message
         case .serverError(let status, let message):
             return message.isEmpty ? "Server returned HTTP \(status)." : message
@@ -174,8 +181,11 @@ public final class DeskBridgeAPI: Sendable {
                 version: body?.legalVersion
             )
         }
-        if status == 402 || body?.code == "QUOTA_EXCEEDED" {
-            return .quotaExceeded(message: msg.isEmpty ? "Monthly free session limit reached." : msg)
+        if status == 412 || body?.code == "TURN_REQUIRED" {
+            return .turnRequired(
+                message: msg.isEmpty ? "Connect your free Cloudflare TURN key in Account Settings before starting sessions." : msg,
+                turnStatus: body?.turnStatus
+            )
         }
         return .serverError(status: status, message: msg)
     }
@@ -447,88 +457,69 @@ public final class DeskBridgeAPI: Sendable {
         }
     }
 
-    // MARK: - Billing
+    // MARK: - BYO Cloudflare TURN Onboarding
 
-    public func fetchBillingStatus(baseURL: String, token: String) async throws -> TechnicianBillingStatus? {
-        struct Res: Codable { let billing: TechnicianBillingStatus? }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/billing/status", token: token)
-        return try await perform(req, as: Res.self).billing
+    public func cloudflareOAuthStartURL(baseURL: String, token: String) -> URL? {
+        let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard var comps = URLComponents(string: "\(cleanBase)/api/turn/cloudflare/oauth/start") else {
+            return nil
+        }
+        comps.queryItems = [
+            URLQueryItem(name: "return_to", value: "desktop"),
+            URLQueryItem(name: "token", value: token.trimmingCharacters(in: .whitespacesAndNewlines)),
+        ]
+        return comps.url
     }
 
-    public func verifyAppleTransaction(
+    public func fetchTurnStatus(baseURL: String, token: String) async throws -> TurnStatusResponse {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare/status", token: token)
+        return try await perform(req, as: TurnStatusResponse.self)
+    }
+
+    public func provisionTurnWithToken(
         baseURL: String,
         token: String,
-        signedTransactionInfo: String
-    ) async throws -> TechnicianBillingStatus {
-        struct Body: Encodable { let signedTransactionInfo: String }
-        struct Res: Codable { let billing: TechnicianBillingStatus }
-        let body = try JSONEncoder().encode(Body(signedTransactionInfo: signedTransactionInfo))
-        let req = try makeRequest(baseURL: baseURL, path: "/api/billing/apple/verify", method: "POST", token: token, body: body)
-        return try await perform(req, as: Res.self).billing
-    }
-
-    // MARK: - Admin
-
-    public func fetchAdminOverview(baseURL: String, token: String) async throws -> AdminOverviewStats? {
-        struct Res: Codable { let stats: AdminOverviewStats? }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/overview", token: token)
-        return try await perform(req, as: Res.self).stats
-    }
-
-    public func fetchAdminUsers(baseURL: String, token: String, q: String = "") async throws -> [AdminTechnicianRecord] {
-        struct Res: Codable { let users: [AdminTechnicianRecord]? }
-        var items = [URLQueryItem(name: "limit", value: "50")]
-        if !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/users", token: token, queryItems: items)
-        return try await perform(req, as: Res.self).users ?? []
-    }
-
-    public func fetchAdminSessions(baseURL: String, token: String, q: String = "") async throws -> [AdminSessionAuditRecord] {
-        struct Res: Codable { let sessions: [AdminSessionAuditRecord]? }
-        var items = [URLQueryItem(name: "limit", value: "50")]
-        if !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/sessions", token: token, queryItems: items)
-        return try await perform(req, as: Res.self).sessions ?? []
-    }
-
-    public func fetchAdminConsents(baseURL: String, token: String, q: String = "") async throws -> [AdminConsentRecord] {
-        struct Res: Codable { let consents: [AdminConsentRecord]? }
-        var items = [URLQueryItem(name: "limit", value: "50")]
-        if !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/consents", token: token, queryItems: items)
-        return try await perform(req, as: Res.self).consents ?? []
-    }
-
-    public func verifyAdminConsent(baseURL: String, token: String, id: String) async throws -> AdminConsentVerification? {
-        struct Res: Codable { let verification: AdminConsentVerification? }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/consents/\(id)/verify", token: token)
-        return try await perform(req, as: Res.self).verification
-    }
-
-    public func fetchAdminBilling(baseURL: String, token: String, q: String = "") async throws -> [AdminBillingAccount] {
-        struct Res: Codable { let accounts: [AdminBillingAccount]? }
-        var items = [URLQueryItem(name: "limit", value: "50")]
-        if !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/billing", token: token, queryItems: items)
-        return try await perform(req, as: Res.self).accounts ?? []
-    }
-
-    public func adminGrantPro(baseURL: String, token: String, email: String, days: Int = 365) async throws {
-        struct Payload: Encodable { let email: String; let days: Int }
-        let body = try encoder.encode(Payload(email: email, days: days))
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/billing/grant", method: "POST", token: token, body: body)
-        let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+        apiToken: String,
+        accountId: String? = nil
+    ) async throws -> TurnStatusResponse {
+        struct Body: Encodable {
+            let apiToken: String
+            let accountId: String?
         }
+        let body = try encoder.encode(Body(
+            apiToken: apiToken.trimmingCharacters(in: .whitespacesAndNewlines),
+            accountId: accountId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? accountId?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        ))
+        let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare/provision-token", method: "POST", token: token, body: body)
+        return try await perform(req, as: TurnStatusResponse.self)
     }
 
-    public func adminRevokePro(baseURL: String, token: String, email: String) async throws {
-        let body = try encoder.encode(["email": email])
-        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/billing/revoke", method: "POST", token: token, body: body)
-        let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+    public func saveManualTurnKey(
+        baseURL: String,
+        token: String,
+        turnKeyId: String,
+        turnApiToken: String
+    ) async throws -> TurnStatusResponse {
+        struct Body: Encodable {
+            let turnKeyId: String
+            let turnApiToken: String
         }
+        let body = try encoder.encode(Body(
+            turnKeyId: turnKeyId.trimmingCharacters(in: .whitespacesAndNewlines),
+            turnApiToken: turnApiToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        ))
+        let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare/manual", method: "POST", token: token, body: body)
+        return try await perform(req, as: TurnStatusResponse.self)
+    }
+
+    public func testTurnKey(baseURL: String, token: String) async throws -> TurnStatusResponse {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare/test", method: "POST", token: token, body: Data("{}".utf8))
+        return try await perform(req, as: TurnStatusResponse.self)
+    }
+
+    public func disconnectTurnKey(baseURL: String, token: String) async throws -> TurnStatusResponse {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare", method: "DELETE", token: token)
+        return try await perform(req, as: TurnStatusResponse.self)
     }
 }

@@ -16,7 +16,7 @@ Open-source native clients and official signed releases for **[DeskBridge](https
 │   ├── Cargo.toml          # Rust dependencies & size-optimized release profile
 │   ├── src/                # Native UI (egui + softbuffer), E2EE, WebRTC/relay, input, capture, tray, MCP bridge
 │   ├── installer.nsi       # Windows NSIS installer script
-│   ├── mac/                # Mac App Store entitlements, StoreKit bridge & publishing guide
+│   ├── mac/                # Mac App Store entitlements & publishing guide
 │   ├── msix/               # Microsoft Store MSIX manifest template
 │   └── scripts/            # CI build, MSIX packaging, Mac App Store .pkg & import verification scripts
 ├── ios/                    # Native SwiftUI universal iPhone/iPad app + ReplayKit Broadcast Extension

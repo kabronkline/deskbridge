@@ -1,6 +1,5 @@
 import AuthenticationServices
 import CoreImage.CIFilterBuiltins
-import StoreKit
 import SwiftUI
 
 public struct TechnicianRootView: View {
@@ -245,15 +244,14 @@ public struct TechnicianWorkspaceView: View {
     @Environment(\.horizontalSizeClass) private var hSize
 
     enum Tab: String, CaseIterable, Identifiable {
-        case sessions, devices, aiMcp, account, admin
+        case sessions, devices, aiMcp, account
         var id: String { rawValue }
         var label: String {
             switch self {
             case .sessions: return "Sessions"
             case .devices: return "Devices"
             case .aiMcp: return "AI & MCP"
-            case .account: return "Account"
-            case .admin: return "Admin"
+            case .account: return "TURN & Account"
             }
         }
         var icon: String {
@@ -262,15 +260,12 @@ public struct TechnicianWorkspaceView: View {
             case .devices: return "desktopcomputer"
             case .aiMcp: return "sparkles"
             case .account: return "person.crop.circle"
-            case .admin: return "shield.checkered"
             }
         }
     }
 
     private var visibleTabs: [Tab] {
-        store.billing?.isAdmin == true
-            ? Tab.allCases
-            : Tab.allCases.filter { $0 != .admin }
+        Tab.allCases
     }
 
     @State private var selectedTab: Tab? = .sessions
@@ -301,11 +296,10 @@ public struct TechnicianWorkspaceView: View {
     @ViewBuilder
     private func tabContent(_ tab: Tab) -> some View {
         switch tab {
-        case .sessions: TechSessionsTab(store: store, settings: settings)
+        case .sessions: TechSessionsTab(store: store, settings: settings) { selectedTab = .account }
         case .devices: TechDevicesTab(store: store)
         case .aiMcp: TechAiMcpTab(store: store, settings: settings)
         case .account: TechAccountTab(store: store, settings: settings)
-        case .admin: TechAdminTab(store: store)
         }
     }
 }
@@ -313,6 +307,7 @@ public struct TechnicianWorkspaceView: View {
 private struct TechSessionsTab: View {
     @ObservedObject var store: TechnicianStore
     @ObservedObject var settings: AppSettings
+    var onOpenTurnSetup: () -> Void
     @State private var note = ""
     @State private var useSecurityKey = true
     @State private var historyQuery = ""
@@ -328,6 +323,25 @@ private struct TechSessionsTab: View {
                     }
                     if let err = store.errorMessage {
                         banner(err, color: DBTheme.danger)
+                    }
+
+                    if store.turnStatus?.configured != true || store.turnRequiresSetupBanner {
+                        DBCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label("Cloudflare TURN Setup Required", systemImage: "cloud.fill")
+                                    .font(.headline)
+                                    .foregroundColor(DBTheme.amber)
+                                Text("DeskBridge is free & open source. Connect your own free Cloudflare Realtime TURN key (1-click OAuth or Scoped API Token) in TURN & Account before starting sessions.")
+                                    .font(.caption)
+                                    .foregroundColor(DBTheme.textSecondary)
+                                Button("Open Cloudflare TURN Setup") {
+                                    onOpenTurnSetup()
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(DBTheme.accent)
+                                .font(.caption.weight(.semibold))
+                            }
+                        }
                     }
 
                     // Create session card
@@ -443,7 +457,7 @@ private struct TechSessionsTab: View {
                         }
                     }
 
-                    // Active & recent sessions + Pro History search/CSV
+                    // Active & recent sessions + 1-year searchable history/CSV
                     DBCard {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
@@ -451,15 +465,13 @@ private struct TechSessionsTab: View {
                                     .font(.headline)
                                     .foregroundColor(.white)
                                 Spacer()
-                                if store.billing?.unlimited == true {
-                                    Button {
-                                        if let csvURL = store.exportHistoryCSV() {
-                                            shareInviteURL = csvURL
-                                        }
-                                    } label: {
-                                        Image(systemName: "square.and.arrow.up")
-                                            .foregroundColor(DBTheme.accent)
+                                Button {
+                                    if let csvURL = store.exportHistoryCSV() {
+                                        shareInviteURL = csvURL
                                     }
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .foregroundColor(DBTheme.accent)
                                 }
                                 Button {
                                     Task { await store.refreshConsole() }
@@ -469,22 +481,20 @@ private struct TechSessionsTab: View {
                                 }
                             }
 
-                            if store.billing?.unlimited == true {
-                                HStack(spacing: 8) {
-                                    TextField("Search code, note, host...", text: $historyQuery)
-                                        .padding(8)
-                                        .background(DBTheme.surface)
-                                        .foregroundColor(.white)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                                        .onSubmit {
-                                            Task { await store.searchHistory(query: historyQuery) }
-                                        }
-                                    Button("Search") {
+                            HStack(spacing: 8) {
+                                TextField("Search code, note, host...", text: $historyQuery)
+                                    .padding(8)
+                                    .background(DBTheme.surface)
+                                    .foregroundColor(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .onSubmit {
                                         Task { await store.searchHistory(query: historyQuery) }
                                     }
-                                    .buttonStyle(.bordered)
-                                    .font(.caption)
+                                Button("Search") {
+                                    Task { await store.searchHistory(query: historyQuery) }
                                 }
+                                .buttonStyle(.bordered)
+                                .font(.caption)
                             }
 
                             let displayRows = (!store.historySessions.isEmpty || !store.historyQuery.isEmpty) ? store.historySessions : store.sessions
@@ -532,7 +542,7 @@ private struct TechSessionsTab: View {
                                 }
                             }
 
-                            if store.billing?.unlimited == true && store.historyNextCursor != nil {
+                            if store.historyNextCursor != nil {
                                 Button("Load Older History") {
                                     Task { await store.searchHistory(query: store.historyQuery, append: true) }
                                 }
@@ -669,13 +679,26 @@ private struct TechDevicesTab: View {
 private struct TechAccountTab: View {
     @ObservedObject var store: TechnicianStore
     @ObservedObject var settings: AppSettings
-    @ObservedObject private var storeKit: StoreKitManager
-    @State private var showManageSubscriptions = false
+    @State private var apiTokenDraft = ""
+    @State private var manualAccountIdDraft = ""
+    @State private var selectedAccountId = ""
+    @State private var showAccountIdField = false
+    @State private var manualKeyIdDraft = ""
+    @State private var manualKeyTokenDraft = ""
+    @State private var showManualForm = false
 
     init(store: TechnicianStore, settings: AppSettings) {
         self.store = store
         self.settings = settings
-        self.storeKit = store.storeKit
+    }
+
+    private func turnSourceLabel(_ source: String) -> String {
+        switch source {
+        case "cloudflare_oauth": return "1-Click OAuth"
+        case "cloudflare_api_token": return "Scoped API Token"
+        case "cloudflare_turn_key": return "Manual TURN Key"
+        default: return "Not Connected"
+        }
     }
 
     var body: some View {
@@ -703,98 +726,103 @@ private struct TechAccountTab: View {
                     }
                 }
 
-                if let b = store.billing {
-                    Section("Plan & Billing") {
-                        LabeledContent("Plan", value: b.plan.uppercased())
-                        if let provider = b.billingProvider, !provider.isEmpty {
-                            let label: String = provider == "apple"
-                                ? "Apple App Store"
-                                : provider == "microsoft"
-                                    ? "Microsoft Store"
-                                    : provider == "stripe"
-                                        ? "Stripe"
-                                        : provider == "paypal"
-                                            ? "PayPal"
-                                            : provider == "admin"
-                                                ? "Admin"
-                                                : provider.capitalized
-                            LabeledContent("Managed By", value: label)
+                Section("Cloudflare Realtime TURN Relay") {
+                    if let t = store.turnStatus {
+                        LabeledContent("Status", value: t.configured ? "Connected (\(turnSourceLabel(t.source)))" : "Setup Required")
+                            .foregroundColor(t.configured ? DBTheme.emerald : DBTheme.amber)
+                        if let kid = t.turnKeyId, !kid.isEmpty {
+                            LabeledContent("TURN Key ID", value: kid)
+                                .font(.caption.monospaced())
                         }
-                        if b.unlimited {
-                            LabeledContent("Sessions", value: "Unlimited")
-                            if let expMs = b.proExpiresAt {
-                                let expDate = Date(timeIntervalSince1970: TimeInterval(expMs) / 1000)
-                                LabeledContent(
-                                    b.cancelAtPeriodEnd == true ? "Cancels On" : "Active Through",
-                                    value: expDate.formatted(date: .abbreviated, time: .omitted)
-                                )
-                            }
-                            if b.billingProvider == "apple" {
-                                Button {
-                                    showManageSubscriptions = true
-                                } label: {
-                                    Label("Manage Subscription", systemImage: "gearshape")
-                                }
-                            } else if b.billingProvider == "microsoft" {
-                                Text("Subscribed via Microsoft Store on Windows. Manage your subscription in Microsoft Store or your Microsoft account; Pro access syncs here automatically.")
-                                    .font(.caption)
-                                    .foregroundColor(DBTheme.textSecondary)
-                            } else if b.billingProvider == "stripe" {
-                                Text("Subscribed via Web / Stripe. Manage your subscription and invoices at support.kabronkline.com.")
-                                    .font(.caption)
-                                    .foregroundColor(DBTheme.textSecondary)
-                            }
-                        } else {
-                            LabeledContent("Used This Month", value: "\(b.sessionsUsedThisMonth) / \(b.monthlyFreeLimit)")
-                            Button {
-                                Task { await store.purchaseApplePro() }
-                            } label: {
-                                HStack {
-                                    if storeKit.isPurchasing {
-                                        ProgressView()
-                                    } else {
-                                        Image(systemName: "crown.fill")
-                                    }
-                                    let priceText = storeKit.product?.displayPrice ?? String(format: "$%.2f", b.annualPriceUsd)
-                                    Text("Subscribe to Pro (\(priceText)/yr)")
-                                }
-                            }
-                            .disabled(storeKit.isPurchasing)
-                            .foregroundColor(DBTheme.emerald)
-
-                            Button("Restore Purchases") {
-                                Task { await store.restoreApplePurchases() }
-                            }
-                            .disabled(storeKit.isPurchasing)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Annual auto-renewing subscription. Payment is charged to your Apple Account at confirmation of purchase and renews automatically unless canceled at least 24 hours before the end of the current period in Apple Account Settings.")
-                                    .font(.caption2)
-                                    .foregroundColor(DBTheme.textSecondary)
-                                HStack(spacing: 12) {
-                                    Link("Terms of Use", destination: URL(string: "https://support.kabronkline.com/terms")!)
-                                    Link("Privacy Policy", destination: URL(string: "https://support.kabronkline.com/privacy")!)
-                                }
-                                .font(.caption2)
-                            }
-                            .padding(.vertical, 2)
+                        if let acct = t.cloudflareAccountName, !acct.isEmpty {
+                            LabeledContent("Cloudflare Account", value: acct)
                         }
-                        if let msg = storeKit.statusMessage {
-                            Text(msg)
-                                .font(.caption)
-                                .foregroundColor(DBTheme.emerald)
-                        }
-                        if let err = storeKit.errorMessage {
-                            Text(err)
+                        if let err = t.lastError, !err.isEmpty {
+                            Text("Last error: \(err)")
                                 .font(.caption)
                                 .foregroundColor(DBTheme.danger)
                         }
-                        if let receipts = b.receipts, !receipts.isEmpty {
-                            ForEach(receipts) { r in
-                                let prefix = r.provider.map { "[\($0.capitalized)] " } ?? ""
-                                LabeledContent("\(prefix)\(r.orderId)", value: "\(r.amount) \(r.currency)")
-                                    .font(.caption.monospaced())
+
+                        if t.configured {
+                            Button("Test Live TURN Key") {
+                                Task { await store.testTurnKey() }
                             }
+                            .disabled(store.turnBusy)
+
+                            Button("Disconnect TURN Key", role: .destructive) {
+                                Task { await store.disconnectTurnKey() }
+                            }
+                            .disabled(store.turnBusy)
+                        }
+
+                        if t.oauthAvailable, let oauthURL = store.cloudflareOAuthStartURL() {
+                            Link(destination: oauthURL) {
+                                Label("Connect Cloudflare (1-Click OAuth)", systemImage: "cloud.fill")
+                            }
+                            .foregroundColor(DBTheme.accent)
+                        }
+
+                        Button("Refresh TURN Status") {
+                            Task { await store.refreshTurnStatus() }
+                        }
+                        .disabled(store.turnBusy)
+
+                        let fallbackTemplate = "https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22realtime%22%2C%22type%22%3A%22admin%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=DeskBridge+TURN+Onboarding"
+                        if let tplURL = URL(string: t.scopedTokenTemplateUrl.isEmpty ? fallbackTemplate : t.scopedTokenTemplateUrl) {
+                            Link("Open Pre-Filled Token Page", destination: tplURL)
+                                .foregroundColor(DBTheme.emerald)
+                        }
+
+                        SecureField("Paste Scoped Cloudflare API Token", text: $apiTokenDraft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        if !store.turnAccounts.isEmpty {
+                            Picker("Cloudflare Account", selection: $selectedAccountId) {
+                                ForEach(store.turnAccounts) { acct in
+                                    Text(acct.name).tag(acct.id)
+                                }
+                            }
+                        }
+
+                        Toggle("Specify Account ID manually", isOn: $showAccountIdField)
+                            .font(.caption)
+                        if showAccountIdField {
+                            TextField("Cloudflare Account ID", text: $manualAccountIdDraft)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        }
+
+                        Button("Create & Link TURN Key") {
+                            let tok = apiTokenDraft
+                            let chosen = !selectedAccountId.isEmpty
+                                ? selectedAccountId
+                                : (manualAccountIdDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : manualAccountIdDraft)
+                            apiTokenDraft = ""
+                            Task { await store.provisionTurnWithToken(apiToken: tok, accountId: chosen) }
+                        }
+                        .disabled(store.turnBusy || apiTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .foregroundColor(DBTheme.emerald)
+
+                        DisclosureGroup("Manual TURN Key ID + Token", isExpanded: $showManualForm) {
+                            TextField("TURN Key ID", text: $manualKeyIdDraft)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            SecureField("TURN API Token", text: $manualKeyTokenDraft)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("Verify & Save Manual TURN Key") {
+                                let kId = manualKeyIdDraft
+                                let kTok = manualKeyTokenDraft
+                                manualKeyIdDraft = ""
+                                manualKeyTokenDraft = ""
+                                Task { await store.saveManualTurnKey(turnKeyId: kId, turnApiToken: kTok) }
+                            }
+                            .disabled(store.turnBusy || manualKeyIdDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || manualKeyTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    } else {
+                        Button("Load TURN Status") {
+                            Task { await store.refreshTurnStatus() }
                         }
                     }
                 }
@@ -842,11 +870,12 @@ private struct TechAccountTab: View {
                     }
                 }
             }
-            .navigationTitle("Account")
+            .navigationTitle("TURN & Account")
             .task {
-                await store.loadAppleProductIfNeeded()
+                if store.turnStatus == nil {
+                    await store.refreshTurnStatus()
+                }
             }
-            .manageSubscriptionsSheet(isPresented: $showManageSubscriptions)
         }
     }
 }
@@ -949,8 +978,8 @@ public struct LegalConsentSheet: View {
                         summaryRow(
                             icon: "sparkles",
                             color: DBTheme.accentStrong,
-                            heading: "Simple SaaS terms.",
-                            detail: "Provided as-is with 10 free Technician sessions/month. Basic account and routing metadata is stored to run the service."
+                            heading: "Free, open-source software.",
+                            detail: "Provided as-is without fees. Technicians link their own free Cloudflare TURN key for relay fallback. Basic routing metadata is kept to run signaling."
                         )
                     }
 

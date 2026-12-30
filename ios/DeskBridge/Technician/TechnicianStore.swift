@@ -8,7 +8,10 @@ public final class TechnicianStore: ObservableObject {
     @Published public var isBusy = false
     @Published public var authenticated = false
     @Published public var profile: TechnicianProfile?
-    @Published public var billing: TechnicianBillingStatus?
+    @Published public var turnStatus: TechnicianTurnStatus?
+    @Published public var turnBusy = false
+    @Published public var turnAccounts: [CloudflareAccountSummary] = []
+    @Published public var turnRequiresSetupBanner = false
     @Published public var legalStatus: LegalConsentStatus?
     @Published public var sessions: [SessionSummary] = []
     @Published public var historySessions: [SessionSummary] = []
@@ -29,15 +32,6 @@ public final class TechnicianStore: ObservableObject {
     @Published public var revealedApiToken: (String, String)?
     @Published public var mcpHealth: McpHealthResult?
     @Published public var mcpLoading = false
-
-    // Admin
-    @Published public var adminOverview: AdminOverviewStats?
-    @Published public var adminUsers: [AdminTechnicianRecord] = []
-    @Published public var adminSessions: [AdminSessionAuditRecord] = []
-    @Published public var adminConsents: [AdminConsentRecord] = []
-    @Published public var adminVerifications: [String: AdminConsentVerification] = [:]
-    @Published public var adminBilling: [AdminBillingAccount] = []
-    @Published public var adminLoading = false
 
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
@@ -63,7 +57,6 @@ public final class TechnicianStore: ObservableObject {
     }
 
     private let api = DeskBridgeAPI()
-    public let storeKit = StoreKitManager()
     private let googleAuth = GoogleAuthService()
     private let settings: AppSettings
     private var pendingAppleNonce: String?
@@ -74,20 +67,6 @@ public final class TechnicianStore: ObservableObject {
 
     public init(settings: AppSettings) {
         self.settings = settings
-        storeKit.onVerifiedJWS = { [weak self] jws in
-            guard let self, let token = self.currentToken, !token.isEmpty else { return false }
-            do {
-                let updated = try await self.api.verifyAppleTransaction(
-                    baseURL: self.settings.normalizedServerURL,
-                    token: token,
-                    signedTransactionInfo: jws
-                )
-                self.billing = updated
-                return true
-            } catch {
-                return false
-            }
-        }
         if let token = currentToken, !token.isEmpty {
             Task { await refreshAccount() }
         }
@@ -183,7 +162,10 @@ public final class TechnicianStore: ObservableObject {
         KeychainStore.remove(.technicianToken)
         authenticated = false
         profile = nil
-        billing = nil
+        turnStatus = nil
+        turnBusy = false
+        turnAccounts = []
+        turnRequiresSetupBanner = false
         legalStatus = nil
         sessions = []
         devices = []
@@ -206,7 +188,13 @@ public final class TechnicianStore: ObservableObject {
             let me = try await api.fetchAuthMe(baseURL: base, token: token)
             authenticated = me.authenticated
             profile = me.technician
-            billing = me.billing
+            if let ts = me.turnStatus {
+                turnStatus = ts
+                if ts.configured {
+                    turnRequiresSetupBanner = false
+                    turnAccounts = []
+                }
+            }
             legalStatus = me.legal
             if me.authenticated {
                 await refreshConsole()
@@ -232,7 +220,13 @@ public final class TechnicianStore: ObservableObject {
             devices = snap.devices
             devicesTotalCount = snap.devicesTotalCount ?? snap.devices.count
             devicesOnlineCount = snap.devicesOnlineCount ?? snap.devices.filter(\.online).count
-            if let b = snap.billing { billing = b }
+            if let ts = snap.turnStatus {
+                turnStatus = ts
+                if ts.configured {
+                    turnRequiresSetupBanner = false
+                    turnAccounts = []
+                }
+            }
         } catch {
             // Keep existing list on transient refresh error
         }
@@ -361,87 +355,117 @@ public final class TechnicianStore: ObservableObject {
         await refreshMcpData()
     }
 
-    // MARK: - Billing
+    // MARK: - BYO Cloudflare TURN Onboarding
 
-    public func refreshBilling() async {
+    public func cloudflareOAuthStartURL() -> URL? {
+        guard let token = currentToken, !token.isEmpty else { return nil }
+        return api.cloudflareOAuthStartURL(baseURL: settings.normalizedServerURL, token: token)
+    }
+
+    public func refreshTurnStatus() async {
         guard let token = currentToken, !token.isEmpty else { return }
-        if let b = try? await api.fetchBillingStatus(baseURL: settings.normalizedServerURL, token: token) {
-            billing = b
+        turnBusy = true
+        defer { turnBusy = false }
+        do {
+            let res = try await api.fetchTurnStatus(baseURL: settings.normalizedServerURL, token: token)
+            if let ts = res.turnStatus {
+                turnStatus = ts
+                if ts.configured {
+                    turnRequiresSetupBanner = false
+                    turnAccounts = []
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    public func loadAppleProductIfNeeded() async {
-        let productId = billing?.appleProductId ?? StoreKitManager.defaultProductId
-        await storeKit.loadProduct(productId: productId)
-    }
-
-    public func purchaseApplePro() async {
+    public func provisionTurnWithToken(apiToken: String, accountId: String? = nil) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        let productId = billing?.appleProductId ?? StoreKitManager.defaultProductId
-        let appToken = billing?.appleAppAccountToken.flatMap { UUID(uuidString: $0) }
-        let baseURL = settings.normalizedServerURL
-        await storeKit.purchase(productId: productId, appAccountToken: appToken) { [weak self] jws in
-            guard let self else { return }
-            let updated = try await self.api.verifyAppleTransaction(
-                baseURL: baseURL,
+        turnBusy = true
+        errorMessage = nil
+        statusMessage = nil
+        defer { turnBusy = false }
+        do {
+            let res = try await api.provisionTurnWithToken(
+                baseURL: settings.normalizedServerURL,
                 token: token,
-                signedTransactionInfo: jws
+                apiToken: apiToken,
+                accountId: accountId
             )
-            self.billing = updated
+            if res.needsAccountSelection == true, let accts = res.accounts {
+                turnAccounts = accts
+                statusMessage = res.error ?? "Select which Cloudflare account should host your TURN key."
+                return
+            }
+            if let ts = res.turnStatus {
+                turnStatus = ts
+                turnRequiresSetupBanner = false
+            }
+            turnAccounts = []
+            statusMessage = "Cloudflare TURN key created and verified! Temporary token discarded."
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    public func restoreApplePurchases() async {
+    public func saveManualTurnKey(turnKeyId: String, turnApiToken: String) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        let productId = billing?.appleProductId ?? StoreKitManager.defaultProductId
-        let baseURL = settings.normalizedServerURL
-        await storeKit.restorePurchases(productId: productId) { [weak self] jws in
-            guard let self else { return }
-            let updated = try await self.api.verifyAppleTransaction(
-                baseURL: baseURL,
+        turnBusy = true
+        errorMessage = nil
+        statusMessage = nil
+        defer { turnBusy = false }
+        do {
+            let res = try await api.saveManualTurnKey(
+                baseURL: settings.normalizedServerURL,
                 token: token,
-                signedTransactionInfo: jws
+                turnKeyId: turnKeyId,
+                turnApiToken: turnApiToken
             )
-            self.billing = updated
+            if let ts = res.turnStatus {
+                turnStatus = ts
+                turnRequiresSetupBanner = false
+            }
+            turnAccounts = []
+            let count = res.iceServerCount ?? 0
+            statusMessage = "Verified and linked Cloudflare TURN key (\(count) ICE servers)."
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    // MARK: - Admin
-
-    public func loadAdminAll(query: String = "") async {
-        guard let token = currentToken, !token.isEmpty, billing?.isAdmin == true else { return }
-        adminLoading = true
-        defer { adminLoading = false }
-        let base = settings.normalizedServerURL
-        async let ov = try? api.fetchAdminOverview(baseURL: base, token: token)
-        async let u = try? api.fetchAdminUsers(baseURL: base, token: token, q: query)
-        async let s = try? api.fetchAdminSessions(baseURL: base, token: token, q: query)
-        async let c = try? api.fetchAdminConsents(baseURL: base, token: token, q: query)
-        async let b = try? api.fetchAdminBilling(baseURL: base, token: token, q: query)
-        if let o = await ov { adminOverview = o }
-        if let users = await u { adminUsers = users }
-        if let sess = await s { adminSessions = sess }
-        if let cons = await c { adminConsents = cons }
-        if let bill = await b { adminBilling = bill }
-    }
-
-    public func verifyAdminConsent(id: String) async {
+    public func testTurnKey() async {
         guard let token = currentToken, !token.isEmpty else { return }
-        if let v = try? await api.verifyAdminConsent(baseURL: settings.normalizedServerURL, token: token, id: id) {
-            adminVerifications[id] = v
+        turnBusy = true
+        errorMessage = nil
+        defer { turnBusy = false }
+        do {
+            let res = try await api.testTurnKey(baseURL: settings.normalizedServerURL, token: token)
+            if let ts = res.turnStatus {
+                turnStatus = ts
+            }
+            let count = res.iceServerCount ?? 0
+            statusMessage = "Live Cloudflare TURN test passed (\(count) ICE server entries)."
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
-    public func grantPro(email: String, days: Int = 365) async {
+    public func disconnectTurnKey() async {
         guard let token = currentToken, !token.isEmpty else { return }
-        try? await api.adminGrantPro(baseURL: settings.normalizedServerURL, token: token, email: email, days: days)
-        await loadAdminAll()
-    }
-
-    public func revokePro(email: String) async {
-        guard let token = currentToken, !token.isEmpty else { return }
-        try? await api.adminRevokePro(baseURL: settings.normalizedServerURL, token: token, email: email)
-        await loadAdminAll()
+        turnBusy = true
+        errorMessage = nil
+        defer { turnBusy = false }
+        do {
+            let res = try await api.disconnectTurnKey(baseURL: settings.normalizedServerURL, token: token)
+            if let ts = res.turnStatus {
+                turnStatus = ts
+            }
+            turnAccounts = []
+            statusMessage = "Disconnected Cloudflare TURN key from your account."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func signTechnicianLegalConsent() async {
@@ -484,7 +508,6 @@ public final class TechnicianStore: ObservableObject {
                 token: token,
                 note: note
             )
-            if let b = resp.billing { billing = b }
             let psk = useSecurityKey ? E2eePeerSession.generateSessionPsk() : nil
             if let psk {
                 sessionPsks[resp.session.code] = psk
@@ -508,6 +531,10 @@ public final class TechnicianStore: ObservableObject {
             }
         } catch APIError.legalConsentRequired {
             showLegalSheet = true
+        } catch APIError.turnRequired(let msg, let ts) {
+            if let ts { turnStatus = ts }
+            turnRequiresSetupBanner = true
+            errorMessage = msg
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -553,7 +580,6 @@ public final class TechnicianStore: ObservableObject {
                 deviceId: cleanId,
                 passcode: passcode
             )
-            if let b = resp.billing { billing = b }
             let trimmedPass = passcode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let psk = trimmedPass.isEmpty
                 ? nil
@@ -566,6 +592,10 @@ public final class TechnicianStore: ObservableObject {
             await refreshConsole()
         } catch APIError.legalConsentRequired {
             showLegalSheet = true
+        } catch APIError.turnRequired(let msg, let ts) {
+            if let ts { turnStatus = ts }
+            turnRequiresSetupBanner = true
+            errorMessage = msg
         } catch {
             errorMessage = error.localizedDescription
         }

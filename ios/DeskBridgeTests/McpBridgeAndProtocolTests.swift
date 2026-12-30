@@ -65,76 +65,27 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         XCTAssertEqual(raw["rawOutput"]?.stringValue, "plain text")
     }
 
-    func testBillingStatusDecodesStripeAndAppleFields() throws {
+    func testTurnStatusDecodesCloudflareTurnFields() throws {
         let json = """
         {
-          "email": "tech@example.com",
-          "plan": "pro",
-          "isAdmin": false,
-          "unlimited": true,
-          "monthKey": "2026-12",
-          "sessionsUsedThisMonth": 4,
-          "monthlyFreeLimit": 10,
-          "sessionsRemaining": null,
-          "proExpiresAt": 1829850000000,
-          "annualPriceUsd": 10.0,
-          "billingProvider": "apple",
-          "subscriptionStatus": "active",
-          "cancelAtPeriodEnd": false,
-          "stripeConfigured": true,
-          "stripeManagedPayments": true,
-          "stripeCustomerPortalAvailable": false,
-          "appleProductId": "com.kabronkline.deskbridge.pro.annual",
-          "appleAppAccountToken": "11111111-2222-3333-4444-555555555555",
-          "receipts": [
-            {
-              "orderId": "apple_1000001",
-              "amount": "9.99",
-              "currency": "USD",
-              "paidAt": 1798314000000,
-              "provider": "apple",
-              "invoiceUrl": null
-            }
-          ]
+          "configured": true,
+          "source": "cloudflare_oauth",
+          "cloudflareAccountId": "b8df55f1c514a38b3bc1cff73d3535f8",
+          "cloudflareAccountName": "Personal Cloud",
+          "turnKeyId": "tk-99887766",
+          "turnKeyName": "DeskBridge Auto",
+          "oauthAvailable": true,
+          "scopedTokenTemplateUrl": "https://dash.cloudflare.com/?to=/:account/api-tokens",
+          "oauthAuthorizeUrl": "https://support.kabronkline.com/api/turn/cloudflare/oauth/start?return_to=desktop",
+          "updatedAt": 1798314000000,
+          "lastVerifiedAt": 1798314005000,
+          "lastError": null
         }
         """
-        let status = try JSONDecoder().decode(TechnicianBillingStatus.self, from: Data(json.utf8))
-        XCTAssertEqual(status.billingProvider, "apple")
-        XCTAssertEqual(status.subscriptionStatus, "active")
-        XCTAssertEqual(status.appleProductId, "com.kabronkline.deskbridge.pro.annual")
-        XCTAssertEqual(status.appleAppAccountToken, "11111111-2222-3333-4444-555555555555")
-        XCTAssertEqual(status.stripeConfigured, true)
-        XCTAssertEqual(status.stripeManagedPayments, true)
-        XCTAssertEqual(status.receipts?.first?.provider, "apple")
-
-        let msJson = """
-        {
-          "email": "win@example.com",
-          "plan": "pro",
-          "isAdmin": false,
-          "unlimited": true,
-          "monthKey": "2026-12",
-          "sessionsUsedThisMonth": 0,
-          "monthlyFreeLimit": 10,
-          "sessionsRemaining": null,
-          "proExpiresAt": 1829850000000,
-          "annualPriceUsd": 10.0,
-          "billingProvider": "microsoft",
-          "subscriptionStatus": "active",
-          "cancelAtPeriodEnd": false,
-          "receipts": [
-            {
-              "orderId": "ms_rec_1",
-              "amount": "10.00",
-              "currency": "USD",
-              "paidAt": 1798314000000,
-              "provider": "microsoft"
-            }
-          ]
-        }
-        """
-        let msStatus = try JSONDecoder().decode(TechnicianBillingStatus.self, from: Data(msJson.utf8))
-        XCTAssertEqual(msStatus.billingProvider, "microsoft")
-        XCTAssertEqual(msStatus.receipts?.first?.provider, "microsoft")
+        let status = try JSONDecoder().decode(TechnicianTurnStatus.self, from: Data(json.utf8))
+        XCTAssertTrue(status.configured)
+        XCTAssertEqual(status.source, "cloudflare_oauth")
+        XCTAssertEqual(status.turnKeyId, "tk-99887766")
+        XCTAssertTrue(status.oauthAvailable)
     }
 }

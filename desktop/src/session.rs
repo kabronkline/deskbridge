@@ -65,7 +65,6 @@ pub enum AppEvent {
     TrayOpen,
     TraySettings,
     TrayQuit,
-    MsStoreOp(crate::msix_store::MsStoreUiRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3396,6 +3395,9 @@ async fn run_guest_session(
                                     }
                                 }
                             }
+                        } else if p2p_handle.as_ref().is_some_and(|p| p.is_in_startup_grace()) {
+                            // Hold WS fallback during the ~2.5s P2P / TURN DataChannel warm-up window
+                            ctx.capture.request_keyframe();
                         } else if let Ok(permit) = ws_tx.try_reserve() {
                             let wire = build_relay_frame(frame, &mut relay_seq);
                             if let Ok(enc) = e2ee.encrypt(&wire) {

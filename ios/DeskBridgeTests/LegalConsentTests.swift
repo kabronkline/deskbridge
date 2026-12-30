@@ -22,7 +22,7 @@ final class LegalConsentTests: XCTestCase {
         let sub = try LegalConsent.signConsentStatement(privateKey: key, statement: stmt)
         XCTAssertEqual(sub.algorithm, "ECDSA-P521-SHA512")
         XCTAssertTrue(sub.canonicalPayload.contains("\"schema\":\"deskbridge-consent-v1\""))
-        XCTAssertTrue(sub.canonicalPayload.contains("\"documentVersion\":\"2026-12-24.v2\""))
+        XCTAssertTrue(sub.canonicalPayload.contains("\"documentVersion\":\"2026-12-30.v3\""))
         XCTAssertTrue(sub.canonicalPayload.contains("\"clientPlatform\":\"darwin\""))
         XCTAssertTrue(sub.canonicalPayload.contains("\"actorEmail\":null"))
         XCTAssertTrue(sub.canonicalPayload.contains("\"sessionCode\":null"))

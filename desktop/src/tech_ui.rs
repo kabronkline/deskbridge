@@ -27,8 +27,7 @@ pub enum TechConsoleTab {
     Sessions,
     Devices,
     AiMcp,
-    BillingSettings,
-    Admin,
+    TurnSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,10 +81,14 @@ pub struct TechUiState {
     pub oauth_custom_redirect_draft: String,
     pub new_token_name_draft: String,
 
-    // Admin tab state
-    pub admin_subtab: String,
-    pub admin_search_draft: String,
-    pub admin_grant_email_draft: String,
+    // Cloudflare TURN onboarding tab state
+    pub turn_api_token_draft: String,
+    pub turn_account_id_draft: String,
+    pub turn_selected_account_id: String,
+    pub turn_manual_key_id_draft: String,
+    pub turn_manual_token_draft: String,
+    pub turn_show_manual: bool,
+    pub turn_show_account_id: bool,
 
     // Live viewer state
     pub interactive: bool,
@@ -143,9 +146,13 @@ impl Default for TechUiState {
             oauth_app_name_draft: String::new(),
             oauth_custom_redirect_draft: String::new(),
             new_token_name_draft: "Headless CLI".into(),
-            admin_subtab: "users".into(),
-            admin_search_draft: String::new(),
-            admin_grant_email_draft: String::new(),
+            turn_api_token_draft: String::new(),
+            turn_account_id_draft: String::new(),
+            turn_selected_account_id: String::new(),
+            turn_manual_key_id_draft: String::new(),
+            turn_manual_token_draft: String::new(),
+            turn_show_manual: false,
+            turn_show_account_id: false,
             interactive: true,
             view_mode: TechViewMode::Fit,
             zoom_pct: 100,
@@ -514,24 +521,11 @@ pub fn render_technician_console(
                     ui.label(RichText::new("Signed In").strong().color(TEXT_PRIMARY));
                 }
 
-                if let Some(b) = &tech_snap.billing {
-                    if b.is_admin || b.unlimited {
-                        badge(
-                            ui,
-                            if b.is_admin { "Admin · Unlimited" } else { "Pro · Unlimited" },
-                            EMERALD_SOFT,
-                            EMERALD_TEXT,
-                        );
+                if let Some(t) = &tech_snap.turn_status {
+                    if t.configured {
+                        badge(ui, "Cloudflare TURN Connected", EMERALD_SOFT, EMERALD_TEXT);
                     } else {
-                        badge(
-                            ui,
-                            &format!(
-                                "Free: {}/{} this month",
-                                b.sessions_used_this_month, b.monthly_free_limit
-                            ),
-                            BG_INSET,
-                            AMBER_TEXT,
-                        );
+                        badge(ui, "TURN Setup Required", AMBER_SOFT, AMBER_TEXT);
                     }
                 }
             });
@@ -629,8 +623,9 @@ pub fn render_technician_console(
                     state, ui, base_url, tech_snap, tech_tx, toast_fn,
                 );
             }
-            TechConsoleTab::BillingSettings => {
-                tech_console_tabs::render_billing_settings_tab(
+            TechConsoleTab::TurnSettings => {
+                tech_console_tabs::render_turn_settings_tab(
+                    state,
                     ui,
                     snap,
                     tech_snap,
@@ -641,9 +636,6 @@ pub fn render_technician_console(
                     toast_fn,
                     open_legal_modal,
                 );
-            }
-            TechConsoleTab::Admin => {
-                tech_console_tabs::render_admin_tab(state, ui, tech_snap, tech_tx);
             }
         }
     }

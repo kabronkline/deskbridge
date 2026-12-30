@@ -610,18 +610,30 @@ public enum AnyCodable: Codable, Equatable, Sendable {
     }
 }
 
-public struct BillingReceipt: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { orderId }
-    public let orderId: String
-    public let amount: String
-    public let currency: String
-    public let paidAt: Int64?
-    public let provider: String?
-    public let invoiceUrl: String?
+public struct CloudflareAccountSummary: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+}
+
+public struct TechnicianTurnStatus: Codable, Equatable, Sendable {
+    public let configured: Bool
+    public let source: String
+    public let cloudflareAccountId: String?
+    public let cloudflareAccountName: String?
+    public let turnKeyId: String?
+    public let turnKeyName: String?
+    public let oauthAvailable: Bool
+    public let scopedTokenTemplateUrl: String
+    public let oauthAuthorizeUrl: String?
+    public let updatedAt: Int64?
+    public let lastVerifiedAt: Int64?
+    public let lastError: String?
 }
 
 public struct SessionHistoryPolicy: Codable, Equatable, Sendable {
-    public let tier: String?
+    public let retentionDays: Int?
+    public let maxEndedSessions: Int?
+    public let metadataOnly: Bool?
 }
 
 public struct DesktopStateSnapshot: Codable, Equatable, Sendable {
@@ -682,85 +694,6 @@ public struct McpHealthResult: Equatable, Sendable {
         self.toolCount = toolCount
         self.message = message
     }
-}
-
-public struct AdminOverviewStats: Codable, Equatable, Sendable {
-    public let totalUsers: Int?
-    public let proUsers: Int?
-    public let totalSessions: Int?
-    public let activeSessions: Int?
-    public let totalConsents: Int?
-    public let totalDevices: Int?
-    public let onlineDevices: Int?
-}
-
-public struct AdminTechnicianRecord: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { email }
-    public let email: String
-    public let name: String?
-    public let plan: String?
-    public let loginCount: Int?
-    public let observedIps: [String]?
-}
-
-public struct AdminSessionAuditRecord: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { code }
-    public let code: String
-    public let status: String?
-    public let ownerEmail: String?
-    public let technicianIp: String?
-    public let guestIp: String?
-    public let guestHostname: String?
-    public let endReason: String?
-}
-
-public struct AdminConsentRecord: Codable, Equatable, Identifiable, Sendable {
-    public let id: String
-    public let consentType: String?
-    public let actorRole: String?
-    public let actorEmail: String?
-    public let clientPlatform: String?
-    public let documentVersion: String?
-    public let ipAddress: String?
-}
-
-public struct AdminConsentVerification: Codable, Equatable, Sendable {
-    public let valid: Bool
-    public let clientSignatureValid: Bool?
-    public let serverReceiptValid: Bool?
-    public let error: String?
-}
-
-public struct AdminBillingAccount: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { email }
-    public let email: String
-    public let plan: String?
-    public let sessionsUsedThisMonth: Int?
-    public let proExpiresAt: Int64?
-}
-
-public struct TechnicianBillingStatus: Codable, Equatable, Sendable {
-    public let email: String
-    public let plan: String // "admin" | "pro" | "free"
-    public let isAdmin: Bool
-    public let unlimited: Bool
-    public let monthKey: String
-    public let sessionsUsedThisMonth: Int
-    public let monthlyFreeLimit: Int
-    public let sessionsRemaining: Int?
-    public let proExpiresAt: Int64?
-    public let annualPriceUsd: Double
-    public let billingProvider: String?
-    public let subscriptionStatus: String?
-    public let cancelAtPeriodEnd: Bool?
-    public let stripeConfigured: Bool?
-    public let stripeManagedPayments: Bool?
-    public let stripeCustomerPortalAvailable: Bool?
-    public let appleProductId: String?
-    public let appleAppAccountToken: String?
-    public let paypalConfigured: Bool?
-    public let paypalCheckoutMode: String?
-    public let receipts: [BillingReceipt]?
 }
 
 public struct LegalConsentStatus: Codable, Equatable, Sendable {

@@ -11,10 +11,10 @@ use sha2::{Digest, Sha512};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-24.v2";
-pub const LEGAL_EFFECTIVE_DATE: &str = "December 24, 2026";
+pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-30.v3";
+pub const LEGAL_EFFECTIVE_DATE: &str = "December 30, 2026";
 pub const LEGAL_DOCUMENT_SHA512: &str =
-    "b3ba7a6437072e0cff6be8c567ba9e933670e746996b8f5a79eddd07f6462c22316f425fd2907ee8cd3645e446e36bc97cb6b18c1a95a38c17a777b78d1eacdc";
+    "5bf6fb0193d085cbbbe3346e7d61a239cf1eb78947860d9860de08aabe0d911fb6b52666dc818f09624ea71201fdd9e41f917f069430892ade4cd152855ed44b";
 
 pub const LEGAL_REQUIRED_CLAUSES: &[&str] = &[
     "terms_and_eula",
@@ -40,7 +40,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         paragraphs: &[
             "By accessing support.kabronkline.com, signing in as a Technician, joining a session as a Guest, or installing, running, or connecting the DeskBridge desktop client or services (\"DeskBridge\" or the \"Service\"), you (\"User\") enter into a binding legal agreement with Kabron Kline and the authors, contributors, maintainers, and operators of DeskBridge (\"Authors\").",
             "Subject to full compliance with this Agreement, the Authors grant you a limited, non-exclusive, non-transferable, revocable license to use DeskBridge solely for lawful remote technical support and administration of systems you own or have explicit authorization to access.",
-            "Free Technician accounts include up to 10 remote support sessions per calendar month. DeskBridge Pro subscriptions are optional ($10.00 USD/year for unlimited sessions and 1-year searchable metadata history). Features, quotas, and availability may change or terminate at any time without notice.",
+            "DeskBridge is free, open-source remote support software. Technicians connect their own Cloudflare Realtime TURN credentials for firewall-blocked relay connectivity. Features and availability may change or terminate at any time without notice.",
         ],
     },
     LegalSectionDef {
@@ -68,7 +68,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         summary: "Full release of the Authors from all damages and mandatory user indemnification/hold-harmless obligations.",
         paragraphs: &[
             "A. COMPLETE RELEASE & WAIVER OF LIABILITY: TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, YOU HEREBY IRREVOCABLY RELEASE, WAIVE, DISCHARGE, AND COVENANT NOT TO SUE THE AUTHORS, DEVELOPERS, CONTRIBUTORS, MAINTAINERS, LICENSORS, AND OPERATORS OF DESKBRIDGE FROM ANY AND ALL CLAIMS, DEMANDS, CAUSES OF ACTION, LOSSES, DAMAGES, COSTS, OR LIABILITIES OF ANY NATURE WHATSOEVER (WHETHER IN CONTRACT, TORT, NEGLIGENCE, STRICT LIABILITY, STATUTE, OR EQUITY), INCLUDING ANY DIRECT, INDIRECT, INCIDENTAL, CONSEQUENTIAL, SPECIAL, EXEMPLARY, OR PUNITIVE DAMAGES, LOSS OF DATA, CORRUPTION OF FILES OR OPERATING SYSTEMS, HARDWARE FAILURE, BUSINESS INTERRUPTION, LOST PROFITS, REPUTATIONAL HARM, SECURITY BREACH, OR ANY ACTION OR OMISSION OF ANY TECHNICIAN, GUEST, AI AGENT, OR THIRD PARTY ARISING OUT OF OR RELATING TO YOUR USE OF OR INABILITY TO USE DESKBRIDGE.",
-            "B. MAXIMUM AGGREGATE LIABILITY CAP: IN ANY JURISDICTION WHERE A COMPLETE EXCLUSION OF LIABILITY IS NOT LEGALLY ENFORCEABLE, THE AUTHORS TOTAL CUMULATIVE LIABILITY FOR ALL CLAIMS COMBINED SHALL NOT EXCEED THE LESSER OF: (I) ZERO DOLLARS ($0.00 USD) FOR FREE USERS OR GUESTS, OR (II) THE ACTUAL FEES PAID BY YOU TO DESKBRIDGE IN THE TWELVE (12) MONTHS IMMEDIATELY PRECEDING THE EVENT GIVING RISE TO LIABILITY (MAXIMUM $10.00 USD).",
+            "B. MAXIMUM AGGREGATE LIABILITY CAP: IN ANY JURISDICTION WHERE A COMPLETE EXCLUSION OF LIABILITY IS NOT LEGALLY ENFORCEABLE, THE AUTHORS TOTAL CUMULATIVE LIABILITY FOR ALL CLAIMS COMBINED SHALL NOT EXCEED ZERO DOLLARS (0.00 USD), AS DESKBRIDGE SOFTWARE AND HOSTED SIGNALING ARE PROVIDED FREE OF CHARGE AS OPEN-SOURCE SOFTWARE.",
             "C. INDEMNIFICATION & HOLD HARMLESS: YOU AGREE TO DEFEND, INDEMNIFY, AND HOLD HARMLESS KABRON KLINE AND ALL DESKBRIDGE AUTHORS, DEVELOPERS, CONTRIBUTORS, MAINTAINERS, AND SERVICE OPERATORS FROM AND AGAINST ANY AND ALL THIRD-PARTY CLAIMS, LAWSUITS, DEMANDS, REGULATORY INVESTIGATIONS, SUBPOENAS, FINES, PENALTIES, DAMAGES, SETTLEMENTS, LOSSES, AND REASONABLE ATTORNEYS FEES ARISING OUT OF OR RELATING TO: (1) YOUR ACCESS TO OR USE OF DESKBRIDGE; (2) ANY COMMANDS, SCRIPTS, FILE TRANSFERS, SETTINGS CHANGES, OR REMOTE ACTIONS EXECUTED BY YOU OR PERMITTED BY YOU; (3) YOUR BREACH OF THIS AGREEMENT OR ANY REPRESENTATION HEREIN; OR (4) ANY DISPUTE BETWEEN A TECHNICIAN, GUEST, EMPLOYER, CLIENT, OR SYSTEM OWNER.",
         ],
     },
@@ -84,14 +84,13 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
     },
     LegalSectionDef {
         id: "operational_metadata",
-        title: "6. Operational Metadata, IP Addresses, Admin Oversight & Cryptographic Consent Proof",
+        title: "6. Operational Metadata, IP Addresses & Cryptographic Consent Proof",
         summary: "Transparent disclosure of stored routing metadata, IP logs, and permanent ECDSA P-521 (SHA-512) consent proofs.",
         paragraphs: &[
-            "To authenticate Technicians, enforce the 10-session monthly Free tier quota, prevent abuse, establish non-repudiation of this Agreement, and maintain basic service security, DeskBridge records limited non-content operational metadata:",
-            "1. Technician Account & IP Metadata: Google or Microsoft account email address, display name, profile image URL, login counts, timestamps, HTTP User-Agent, and observed public connection IP addresses / Cloudflare country codes.",
+            "To authenticate Technicians, apply their linked Cloudflare TURN relay configuration, prevent abuse, establish non-repudiation of this Agreement, and maintain basic service security, DeskBridge records limited non-content operational metadata:",
+            "1. Technician Account & IP Metadata: Authenticated account email address, display name, profile image URL, login counts, timestamps, HTTP User-Agent, observed public connection IP addresses / Cloudflare country codes, and encrypted Cloudflare TURN key identifiers when linked by the Technician.",
             "2. Session Routing & Connection Metadata (Zero Content): Temporary 6-digit session codes, timestamps (created, active, ended), session status and end reason, unattended flag/device ID/hostname, Technician IP address, Guest IP address, and Guest client platform/version. Session content (screens, keys, files, terminal output, chat) is never recorded here.",
             "3. Cryptographic Consent Records (Non-Repudiation): Each time you accept this Agreement (account Terms/EULA, Desktop acceptance, Windows Service installation, or per-session Guest consent), your client generates an ECDSA P-521 (SHA-512) digital signature over a canonical consent statement containing the exact SHA-512 hash of this Agreement, your accepted clauses, role, client platform, nonce, and timestamp. The server verifies your ECDSA P-521 signature, records your public key, IP address, country code, timestamps, and attaches a server HMAC-SHA-512 receipt signature. Consent proof records are retained server-side permanently for legal non-repudiation.",
-            "4. Configured Administrator Access: Configured service administrators (kabronkline@gmail.com / ADMIN_EMAILS) have access to an Administrative Compliance Dashboard displaying Technician user accounts, observed IP addresses, session routing metadata, and verifiable cryptographic consent records upon administrative review or valid legal process.",
         ],
     },
     LegalSectionDef {
