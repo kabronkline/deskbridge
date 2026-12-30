@@ -36,16 +36,12 @@ public struct ConsoleSnapshotResponse: Codable, Sendable {
 
 public struct RelayStatusResponse: Codable, Sendable {
     public let ok: Bool?
-    public let created: Bool?
-    public let lot: RelayCreditLotSummary?
     public let relayStatus: TechnicianRelayStatus?
 }
 
 public struct IceServersResponse: Codable, Sendable {
     public let iceServers: [IceServerConfig]
     public let mode: String?
-    public let turnEscalationRequired: Bool?
-    public let creditSecondsRemaining: Int?
 }
 
 public struct CreateSessionResponse: Codable, Sendable {
@@ -541,7 +537,7 @@ public final class DeskBridgeAPI: Sendable {
         return try await perform(req, as: TurnStatusResponse.self)
     }
 
-    // MARK: - Metered Relay Modes, Apple StoreKit 2 & Owner Dashboard
+    // MARK: - Relay Modes & Owner Dashboard
 
     public func fetchRelayStatus(baseURL: String, token: String) async throws -> RelayStatusResponse {
         let req = try makeRequest(baseURL: baseURL, path: "/api/relay/status", token: token)
@@ -551,12 +547,6 @@ public final class DeskBridgeAPI: Sendable {
     public func setRelayPreferenceMode(baseURL: String, token: String, preferredMode: String) async throws -> RelayStatusResponse {
         let body = try encoder.encode(["preferredMode": preferredMode])
         let req = try makeRequest(baseURL: baseURL, path: "/api/relay/mode", method: "POST", token: token, body: body)
-        return try await perform(req, as: RelayStatusResponse.self)
-    }
-
-    public func verifyApplePurchase(baseURL: String, token: String, signedTransactionInfo: String) async throws -> RelayStatusResponse {
-        let body = try encoder.encode(["signedTransactionInfo": signedTransactionInfo])
-        let req = try makeRequest(baseURL: baseURL, path: "/api/billing/apple/verify", method: "POST", token: token, body: body)
         return try await perform(req, as: RelayStatusResponse.self)
     }
 
@@ -593,23 +583,22 @@ public final class DeskBridgeAPI: Sendable {
         }
     }
 
-    public func ownerGrantCredits(baseURL: String, token: String, email: String, hours: Double, note: String?) async throws {
+    public func ownerRegisterTechnician(baseURL: String, token: String, email: String, note: String?) async throws {
         struct Payload: Encodable {
             let email: String
-            let hours: Double
             let note: String?
         }
-        let body = try encoder.encode(Payload(email: email, hours: hours, note: note))
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/credits/grant", method: "POST", token: token, body: body)
+        let body = try encoder.encode(Payload(email: email, note: note))
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/technicians", method: "POST", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
         }
     }
 
-    public func ownerRevokeCreditLot(baseURL: String, token: String, lotId: String) async throws {
-        let body = try encoder.encode(["lotId": lotId])
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/credits/revoke", method: "POST", token: token, body: body)
+    public func ownerRemoveTechnician(baseURL: String, token: String, email: String) async throws {
+        let body = try encoder.encode(["email": email])
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/technicians", method: "DELETE", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)

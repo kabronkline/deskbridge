@@ -40,7 +40,6 @@
 		CBDF2A69AF0279C27E9101AD /* E2eeInteropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EEE23688576CF00F21E3FAA /* E2eeInteropTests.swift */; };
 		D29363EDA84D408D660CA671 /* TechnicianViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78080A73BC3EBA636644BCB0 /* TechnicianViews.swift */; };
 		D77BC8245D0ABE8E36B813C7 /* MLKem1024.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FB226B69F3516A79BF5E69C /* MLKem1024.swift */; };
-		DE86BF6DDDCBF1A2758DE175 /* StoreKitManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2862C3D22362E49550E7C1C0 /* StoreKitManager.swift */; };
 		E85B9FF0B2F678D1492185EB /* BroadcastIPCServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F75644703EDE793A5190F2EA /* BroadcastIPCServer.swift */; };
 		F7890AF4146A2D97A726B4D7 /* McpBridgeAndProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF34A4F451CD1F129738A02A /* McpBridgeAndProtocolTests.swift */; };
 		FCE422BEE67702BB7E56F164 /* WireProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B55A6928439C895E0F467B /* WireProtocol.swift */; };
@@ -83,7 +82,6 @@
 /* Begin PBXFileReference section */
 		00AB49EFA7FC7CAD674EE844 /* BroadcastSharedConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastSharedConfig.swift; sourceTree = "<group>"; };
 		121A978D16AF3BD98045CC5D /* RemoteViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteViewerView.swift; sourceTree = "<group>"; };
-		2862C3D22362E49550E7C1C0 /* StoreKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitManager.swift; sourceTree = "<group>"; };
 		2EEE23688576CF00F21E3FAA /* E2eeInteropTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = E2eeInteropTests.swift; sourceTree = "<group>"; };
 		2F07420D4601DAA823776855 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
 		33B55A6928439C895E0F467B /* WireProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WireProtocol.swift; sourceTree = "<group>"; };
@@ -130,7 +128,6 @@
 			children = (
 				8513DF5A61F9FA8145710849 /* RemoteCanvasRepresentable.swift */,
 				121A978D16AF3BD98045CC5D /* RemoteViewerView.swift */,
-				2862C3D22362E49550E7C1C0 /* StoreKitManager.swift */,
 				4A245AD45154C53AC8025B58 /* TechnicianMcpAdminViews.swift */,
 				478DB3A27C49FF065A84EFB5 /* TechnicianMcpBridge.swift */,
 				3D3FBBF341CA59F04368FB30 /* TechnicianSessionController.swift */,
@@ -412,7 +409,6 @@
 				940F3A4060EF0C408D8377AD /* RemoteCanvasRepresentable.swift in Sources */,
 				7180C9FD207A8117968F7CBA /* RemoteViewerView.swift in Sources */,
 				97FCF5FC97A4434FFB46C96C /* RootView.swift in Sources */,
-				DE86BF6DDDCBF1A2758DE175 /* StoreKitManager.swift in Sources */,
 				7BC5E99FFCD9930DB43F9BA3 /* TechnicianMcpAdminViews.swift in Sources */,
 				6FCB8DA2CC3018FDD96EE611 /* TechnicianMcpBridge.swift in Sources */,
 				236B847622157155D08C203C /* TechnicianSessionController.swift in Sources */,

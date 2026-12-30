@@ -65,7 +65,6 @@ pub enum AppEvent {
     TrayOpen,
     TraySettings,
     TrayQuit,
-    MsStoreOp(crate::msix_store::MsStoreUiRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

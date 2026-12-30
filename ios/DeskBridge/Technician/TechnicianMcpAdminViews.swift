@@ -207,20 +207,8 @@ public struct TechOwnerTab: View {
     @ObservedObject var store: TechnicianStore
     @State private var instKeyId = ""
     @State private var instApiToken = ""
-    @State private var grantEmail = ""
-    @State private var grantHours = "10"
-    @State private var grantNote = ""
-
-    private func formatDuration(_ sec: Int) -> String {
-        let s = max(0, sec)
-        if s == 0 { return "0m" }
-        let h = s / 3600
-        let m = (s % 3600) / 60
-        if h > 0 && m > 0 { return "\(h)h \(m)m" }
-        if h > 0 { return "\(h)h" }
-        if m > 0 { return "\(m)m" }
-        return "\(s)s"
-    }
+    @State private var regEmail = ""
+    @State private var regNote = ""
 
     public var body: some View {
         NavigationStack {
@@ -241,9 +229,6 @@ public struct TechOwnerTab: View {
                         LabeledContent("Sessions", value: "\(ov.sessionsActive) active / \(ov.sessionsTotal) total")
                         LabeledContent("Devices", value: "\(ov.devicesOnline) online / \(ov.devicesTotal) total")
                         LabeledContent("Technicians", value: "\(ov.technicianCount)")
-                        LabeledContent("Purchased Total", value: String(format: "$%.2f", Double(ov.totalPurchasedCents) / 100.0))
-                        LabeledContent("Credits Remaining", value: formatDuration(ov.totalCreditSecondsRemaining))
-                        LabeledContent("Credits Used", value: formatDuration(ov.totalCreditSecondsUsed))
                     }
 
                     Section("Instance Shared Cloudflare TURN") {
@@ -273,22 +258,43 @@ public struct TechOwnerTab: View {
                         .disabled(store.ownerBusy)
                     }
 
-                    Section("Grant 12-Month Promotional Credits") {
-                        TextField("Technician Email", text: $grantEmail)
+                    Section("Authorized Technician Emails") {
+                        Text("Register emails allowed to sign in as Technicians via Google, Microsoft, Apple, or DeskBridge Account.")
+                            .font(.caption2)
+                            .foregroundColor(DBTheme.textSecondary)
+                        TextField("technician@company.com", text: $regEmail)
                             .textInputAutocapitalization(.never)
                             .keyboardType(.emailAddress)
                             .autocorrectionDisabled()
-                        TextField("Hours (e.g. 10)", text: $grantHours)
-                            .keyboardType(.decimalPad)
-                        TextField("Optional Note", text: $grantNote)
-                        Button("Grant Credits") {
-                            let em = grantEmail.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let hrs = Double(grantHours.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-                            let n = grantNote.trimmingCharacters(in: .whitespacesAndNewlines)
-                            grantEmail = ""; grantNote = ""
-                            Task { await store.ownerGrantCredits(email: em, hours: hrs, note: n.isEmpty ? nil : n) }
+                        TextField("Optional Note", text: $regNote)
+                        Button("Register Email") {
+                            let em = regEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let n = regNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                            regEmail = ""; regNote = ""
+                            Task { await store.ownerRegisterTechnician(email: em, note: n.isEmpty ? nil : n) }
                         }
-                        .disabled(store.ownerBusy || grantEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (Double(grantHours) ?? 0) <= 0)
+                        .disabled(store.ownerBusy || regEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if let authTechs = ov.authorizedTechnicians, !authTechs.isEmpty {
+                            ForEach(authTechs) { entry in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.email).font(.caption.bold())
+                                        if let note = entry.note, !note.isEmpty {
+                                            Text(note)
+                                                .font(.caption2)
+                                                .foregroundColor(DBTheme.textSecondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Button("Remove", role: .destructive) {
+                                        Task { await store.ownerRemoveTechnician(email: entry.email) }
+                                    }
+                                    .font(.caption)
+                                    .disabled(store.ownerBusy)
+                                }
+                            }
+                        }
                     }
 
                     if let guardInfo = ov.externalIdGuard {
@@ -303,35 +309,12 @@ public struct TechOwnerTab: View {
                         }
                     }
 
-                    if !ov.recentLots.isEmpty {
-                        Section("Recent Credit Lots") {
-                            ForEach(ov.recentLots.prefix(15)) { lot in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("\(lot.email) · \(lot.packName)").font(.caption.bold())
-                                        Text("\(lot.provider) · \(formatDuration(lot.availableSeconds)) rem")
-                                            .font(.caption2).foregroundColor(DBTheme.textSecondary)
-                                    }
-                                    Spacer()
-                                    if lot.revokedAt == nil && lot.remainingSeconds > 0 {
-                                        Button("Revoke", role: .destructive) {
-                                            Task { await store.ownerRevokeCreditLot(lotId: lot.lotId) }
-                                        }
-                                        .font(.caption)
-                                    } else if lot.revokedAt != nil {
-                                        Text("Revoked").font(.caption2).foregroundColor(DBTheme.danger)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     if !ov.technicians.isEmpty {
-                        Section("Technicians (\(ov.technicians.count))") {
+                        Section("Recent Active Technicians (\(ov.technicians.count))") {
                             ForEach(ov.technicians.prefix(20)) { t in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(t.email).font(.caption.bold())
-                                    Text("Mode: \(t.effectiveMode) · Bal: \(formatDuration(t.creditSecondsRemaining)) · Used: \(formatDuration(t.creditSecondsUsed))")
+                                    Text("Mode: \(t.effectiveMode)\(t.turnLinked ? " · BYO TURN" : "")")
                                         .font(.caption2).foregroundColor(DBTheme.textSecondary)
                                 }
                             }

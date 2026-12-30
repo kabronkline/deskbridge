@@ -92,20 +92,14 @@ final class McpBridgeAndProtocolTests: XCTestCase {
     func testRelayStatusOwnerOverviewAndRelayWireMessages() throws {
         let relayJson = """
         {
-          "isOwner": false,
+          "isOwner": true,
           "preferredMode": "auto",
-          "effectiveMode": "metered_credits",
+          "effectiveMode": "owner_free",
           "ready": true,
           "directP2pFree": true,
-          "creditSecondsRemaining": 36000,
-          "creditSecondsTotal": 36000,
           "ownerRelayConfigured": true,
           "ownerRelaySource": "env_secrets",
-          "activeLots": [],
-          "paymentProviders": { "stripe": false, "stripeManagedPayments": false, "appleIap": true, "msStoreIap": false },
-          "creditPacks": [
-            { "id": "pack_10h", "name": "10 Relay Hours", "hours": 10, "seconds": 36000, "priceUsdCents": 999, "priceLabel": "$9.99", "appleProductId": "com.kabronkline.deskbridge.credits.10h" }
-          ],
+          "ownerRelayKeyId": "tk-owner-1",
           "turnStatus": {
             "configured": false,
             "source": "none",
@@ -123,22 +117,41 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         }
         """
         let rs = try JSONDecoder().decode(TechnicianRelayStatus.self, from: Data(relayJson.utf8))
-        XCTAssertEqual(rs.effectiveMode, "metered_credits")
-        XCTAssertEqual(rs.creditPacks.first?.appleProductId, "com.kabronkline.deskbridge.credits.10h")
+        XCTAssertTrue(rs.isOwner)
+        XCTAssertEqual(rs.effectiveMode, "owner_free")
+        XCTAssertEqual(rs.ownerRelayKeyId, "tk-owner-1")
+
+        let ovJson = """
+        {
+          "ownerEmails": ["kabronkline@gmail.com"],
+          "sessionsTotal": 12,
+          "sessionsActive": 2,
+          "devicesTotal": 4,
+          "devicesOnline": 3,
+          "technicianCount": 5,
+          "ownerRelayConfigured": true,
+          "ownerRelaySource": "instance_config",
+          "technicians": [],
+          "authorizedTechnicians": [
+            { "email": "tech@example.com", "note": "Support seat", "addedByEmail": "kabronkline@gmail.com", "createdAt": 1700000000000 }
+          ]
+        }
+        """
+        let ov = try JSONDecoder().decode(OwnerOverviewStats.self, from: Data(ovJson.utf8))
+        XCTAssertEqual(ov.authorizedTechnicians?.first?.email, "tech@example.com")
 
         let modeData = try JSONEncoder().encode(WireMessage.relayMode(active: true, transport: "ws"))
         let modeStr = String(decoding: modeData, as: UTF8.self)
         XCTAssertTrue(modeStr.contains(#""type":"relay_mode""#))
         XCTAssertTrue(modeStr.contains(#""transport":"ws""#))
 
-        let statusJson = #"{"type":"relay_status","active":true,"policy":"owner_metered","usedSeconds":90,"remainingSeconds":35910}"#
+        let statusJson = #"{"type":"relay_status","active":true,"policy":"owner_free","usedSeconds":90}"#
         let decodedStatus = try JSONDecoder().decode(WireMessage.self, from: Data(statusJson.utf8))
-        guard case .relayStatus(let active, let policy, let used, let rem, _, _, _) = decodedStatus else {
+        guard case .relayStatus(let active, let policy, let used, _, _, _, _) = decodedStatus else {
             return XCTFail("Expected relayStatus")
         }
         XCTAssertTrue(active)
-        XCTAssertEqual(policy, "owner_metered")
+        XCTAssertEqual(policy, "owner_free")
         XCTAssertEqual(used, 90)
-        XCTAssertEqual(rem, 35910)
     }
 }

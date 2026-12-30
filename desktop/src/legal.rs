@@ -11,10 +11,10 @@ use sha2::{Digest, Sha512};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-30.v4";
+pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-30.v5";
 pub const LEGAL_EFFECTIVE_DATE: &str = "December 30, 2026";
 pub const LEGAL_DOCUMENT_SHA512: &str =
-    "4b57fac45a72406a52eed5dc6c56a9456247653d26d007d3cce987ba94bdb68831b9828a90614fff3ef782bd72bd847c4a1314d34a2288df7a187b402c2551cc";
+    "b0f3aae185b8d7a6362163bb872899320b43be47c7bb8e75d2b19ca3c774a2c05d5300bc44a95bb85a50b9e9cbb7646a6de0195011c3b948c8f68d8deeee8053";
 
 pub const LEGAL_REQUIRED_CLAUSES: &[&str] = &[
     "terms_and_eula",
@@ -40,7 +40,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         paragraphs: &[
             "By accessing support.kabronkline.com, signing in as a Technician, joining a session as a Guest, or installing, running, or connecting the DeskBridge desktop client or services (\"DeskBridge\" or the \"Service\"), you (\"User\") enter into a binding legal agreement with Kabron Kline and the authors, contributors, maintainers, and operators of DeskBridge (\"Authors\").",
             "Subject to full compliance with this Agreement, the Authors grant you a limited, non-exclusive, non-transferable, revocable license to use DeskBridge solely for lawful remote technical support and administration of systems you own or have explicit authorization to access.",
-            "DeskBridge provides free, open-source direct peer-to-peer remote support software and self-hosted Server Owner mode. When peer-to-peer NAT traversal requires a relay, Technicians may either connect their own Cloudflare Realtime TURN credentials (free BYO Relay) or purchase optional non-renewing prepaid Metered Relay credit packs (valid 12 months from purchase) to use the instance operator relay. Features, relay packs, and availability may change at any time.",
+            "DeskBridge provides free, open-source desktop remote support software and self-hosted Server Owner mode. When peer-to-peer NAT traversal requires a relay, Technicians connect their own Cloudflare Realtime TURN credentials (free BYO Relay) or use their self-hosted Server Owner instance relay. Features and availability may change at any time.",
         ],
     },
     LegalSectionDef {
@@ -68,7 +68,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         summary: "Full release of the Authors from all damages and mandatory user indemnification/hold-harmless obligations.",
         paragraphs: &[
             "A. COMPLETE RELEASE & WAIVER OF LIABILITY: TO THE FULLEST EXTENT PERMITTED BY APPLICABLE LAW, YOU HEREBY IRREVOCABLY RELEASE, WAIVE, DISCHARGE, AND COVENANT NOT TO SUE THE AUTHORS, DEVELOPERS, CONTRIBUTORS, MAINTAINERS, LICENSORS, AND OPERATORS OF DESKBRIDGE FROM ANY AND ALL CLAIMS, DEMANDS, CAUSES OF ACTION, LOSSES, DAMAGES, COSTS, OR LIABILITIES OF ANY NATURE WHATSOEVER (WHETHER IN CONTRACT, TORT, NEGLIGENCE, STRICT LIABILITY, STATUTE, OR EQUITY), INCLUDING ANY DIRECT, INDIRECT, INCIDENTAL, CONSEQUENTIAL, SPECIAL, EXEMPLARY, OR PUNITIVE DAMAGES, LOSS OF DATA, CORRUPTION OF FILES OR OPERATING SYSTEMS, HARDWARE FAILURE, BUSINESS INTERRUPTION, LOST PROFITS, REPUTATIONAL HARM, SECURITY BREACH, OR ANY ACTION OR OMISSION OF ANY TECHNICIAN, GUEST, AI AGENT, OR THIRD PARTY ARISING OUT OF OR RELATING TO YOUR USE OF OR INABILITY TO USE DESKBRIDGE.",
-            "B. MAXIMUM AGGREGATE LIABILITY CAP: IN ANY JURISDICTION WHERE A COMPLETE EXCLUSION OF LIABILITY IS NOT LEGALLY ENFORCEABLE, THE AUTHORS TOTAL CUMULATIVE LIABILITY FOR ALL CLAIMS COMBINED SHALL NOT EXCEED THE GREATER OF ZERO DOLLARS (0.00 USD) OR THE TOTAL PREPAID METERED RELAY PACK FEES ACTUALLY PAID BY YOU IN THE TWELVE (12) MONTHS PRECEDING THE CLAIM.",
+            "B. MAXIMUM AGGREGATE LIABILITY CAP: IN ANY JURISDICTION WHERE A COMPLETE EXCLUSION OF LIABILITY IS NOT LEGALLY ENFORCEABLE, THE AUTHORS TOTAL CUMULATIVE LIABILITY FOR ALL CLAIMS COMBINED SHALL NOT EXCEED ZERO DOLLARS (0.00 USD) OR THE MINIMUM AMOUNT MANDATED BY APPLICABLE LAW.",
             "C. INDEMNIFICATION & HOLD HARMLESS: YOU AGREE TO DEFEND, INDEMNIFY, AND HOLD HARMLESS KABRON KLINE AND ALL DESKBRIDGE AUTHORS, DEVELOPERS, CONTRIBUTORS, MAINTAINERS, AND SERVICE OPERATORS FROM AND AGAINST ANY AND ALL THIRD-PARTY CLAIMS, LAWSUITS, DEMANDS, REGULATORY INVESTIGATIONS, SUBPOENAS, FINES, PENALTIES, DAMAGES, SETTLEMENTS, LOSSES, AND REASONABLE ATTORNEYS FEES ARISING OUT OF OR RELATING TO: (1) YOUR ACCESS TO OR USE OF DESKBRIDGE; (2) ANY COMMANDS, SCRIPTS, FILE TRANSFERS, SETTINGS CHANGES, OR REMOTE ACTIONS EXECUTED BY YOU OR PERMITTED BY YOU; (3) YOUR BREACH OF THIS AGREEMENT OR ANY REPRESENTATION HEREIN; OR (4) ANY DISPUTE BETWEEN A TECHNICIAN, GUEST, EMPLOYER, CLIENT, OR SYSTEM OWNER.",
         ],
     },
@@ -88,7 +88,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         summary: "Transparent disclosure of stored routing metadata, IP logs, and permanent ECDSA P-521 (SHA-512) consent proofs.",
         paragraphs: &[
             "To authenticate Technicians, apply their linked Cloudflare TURN relay configuration, prevent abuse, establish non-repudiation of this Agreement, and maintain basic service security, DeskBridge records limited non-content operational metadata:",
-            "1. Technician Account, Relay & Purchase Metadata: Authenticated account email address, display name, profile image URL, login counts, timestamps, HTTP User-Agent, observed public connection IP addresses / Cloudflare country codes, encrypted BYO Cloudflare TURN key identifiers, and prepaid relay credit pack ledger records (Stripe, Apple App Store, Microsoft Store, or Owner grant references, remaining seconds, 12-month expiration timestamps, and relay consumption logs).",
+            "1. Technician Account & Relay Metadata: Authenticated account email address, display name, profile image URL, login counts, timestamps, HTTP User-Agent, observed public connection IP addresses / Cloudflare country codes, and encrypted BYO Cloudflare TURN key identifiers.",
             "2. Session Routing & Connection Metadata (Zero Content): Temporary 6-digit session codes, timestamps (created, active, ended), session status and end reason, unattended flag/device ID/hostname, Technician IP address, Guest IP address, and Guest client platform/version. Session content (screens, keys, files, terminal output, chat) is never recorded here.",
             "3. Cryptographic Consent Records (Non-Repudiation): Each time you accept this Agreement (account Terms/EULA, Desktop acceptance, Windows Service installation, or per-session Guest consent), your client generates an ECDSA P-521 (SHA-512) digital signature over a canonical consent statement containing the exact SHA-512 hash of this Agreement, your accepted clauses, role, client platform, nonce, and timestamp. The server verifies your ECDSA P-521 signature, records your public key, IP address, country code, timestamps, and attaches a server HMAC-SHA-512 receipt signature. Consent proof records are retained server-side permanently for legal non-repudiation.",
         ],

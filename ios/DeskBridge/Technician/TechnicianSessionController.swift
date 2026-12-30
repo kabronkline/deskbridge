@@ -63,7 +63,6 @@ public final class TechnicianSessionController: ObservableObject {
     @Published public var fps: Int = 0
     @Published public var lastNotice: String?
     @Published public var lastNoticeIsWarning = false
-    @Published public var relayRemainingSeconds: Int?
     @Published public var errorMessage: String?
 
     @Published public var currentFrameImage: UIImage?
@@ -350,10 +349,9 @@ public final class TechnicianSessionController: ObservableObject {
             phase = .ended(reason ?? "Session ended")
         case .error(_, let message):
             errorMessage = message
-        case .relayStatus(_, _, _, let remainingSeconds, let paused, let exhausted, let message):
-            relayRemainingSeconds = remainingSeconds
+        case .relayStatus(_, _, _, _, let paused, let exhausted, let message):
             if exhausted == true || paused == true {
-                lastNotice = message ?? "Metered relay credits exhausted — Direct P2P remains free."
+                lastNotice = message ?? "Edge relay throttled — Direct P2P stays active."
                 lastNoticeIsWarning = true
             }
         case .mcpRpcReq(let requestId, let tool, let args, _, let approvalTimeoutMs):

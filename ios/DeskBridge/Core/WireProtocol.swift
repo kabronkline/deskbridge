@@ -630,51 +630,12 @@ public struct TechnicianTurnStatus: Codable, Equatable, Sendable {
     public let lastError: String?
 }
 
-public struct RelayCreditPack: Codable, Equatable, Identifiable, Sendable {
-    public let id: String
-    public let name: String
-    public let hours: Int
-    public let seconds: Int
-    public let priceUsdCents: Int
-    public let priceLabel: String
-    public let badge: String?
-    public let stripePriceId: String?
-    public let appleProductId: String
-    public let msStoreProductId: String?
-}
-
-public struct RelayCreditLotSummary: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { lotId }
-    public let lotId: String
-    public let packId: String
-    public let packName: String
-    public let provider: String
-    public let orderId: String?
-    public let invoiceUrl: String?
-    public let environment: String?
-    public let totalSeconds: Int
-    public let remainingSeconds: Int
-    public let reservedSeconds: Int
-    public let availableSeconds: Int
-    public let amountCents: Int
-    public let currency: String
-    public let purchasedAt: Int64
-    public let expiresAt: Int64
-    public let revokedAt: Int64?
+public struct AuthorizedTechnicianEntry: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { email }
+    public let email: String
     public let note: String?
-}
-
-public struct RelayConstraints: Codable, Equatable, Sendable {
-    public let maxBitrateBps: Int
-    public let fairUseBytesPerMinute: Int
-    public let leaseSeconds: Int
-}
-
-public struct PaymentProvidersInfo: Codable, Equatable, Sendable {
-    public let stripe: Bool
-    public let stripeManagedPayments: Bool?
-    public let appleIap: Bool
-    public let msStoreIap: Bool?
+    public let addedByEmail: String?
+    public let createdAt: Int64?
 }
 
 public struct TechnicianRelayStatus: Codable, Equatable, Sendable {
@@ -683,17 +644,9 @@ public struct TechnicianRelayStatus: Codable, Equatable, Sendable {
     public let effectiveMode: String
     public let ready: Bool
     public let directP2pFree: Bool?
-    public let creditSecondsRemaining: Int
-    public let creditSecondsTotal: Int
-    public let nextExpiringAt: Int64?
-    public let activeLots: [RelayCreditLotSummary]
-    public let recentLots: [RelayCreditLotSummary]?
     public let ownerRelayConfigured: Bool
     public let ownerRelaySource: String
     public let ownerRelayKeyId: String?
-    public let relayConstraints: RelayConstraints?
-    public let paymentProviders: PaymentProvidersInfo?
-    public let creditPacks: [RelayCreditPack]
     public let turnStatus: TechnicianTurnStatus
 }
 
@@ -705,9 +658,6 @@ public struct OwnerTechnicianSummary: Codable, Equatable, Identifiable, Sendable
     public let preferredMode: String
     public let effectiveMode: String
     public let turnLinked: Bool
-    public let creditSecondsRemaining: Int
-    public let creditSecondsGranted: Int?
-    public let creditSecondsUsed: Int
     public let loginCount: Int?
     public let lastSeenAt: Int64?
     public let lastIp: String?
@@ -725,23 +675,6 @@ public struct OwnerExternalIdGuard: Codable, Equatable, Sendable {
     public let pausedAt: Int64?
 }
 
-public struct OwnerCreditLotRecord: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { lotId }
-    public let email: String
-    public let lotId: String
-    public let packId: String
-    public let packName: String
-    public let provider: String
-    public let totalSeconds: Int
-    public let remainingSeconds: Int
-    public let availableSeconds: Int
-    public let amountCents: Int?
-    public let purchasedAt: Int64
-    public let expiresAt: Int64
-    public let revokedAt: Int64?
-    public let note: String?
-}
-
 public struct OwnerOverviewStats: Codable, Equatable, Sendable {
     public let ownerEmails: [String]
     public let sessionsTotal: Int
@@ -752,13 +685,9 @@ public struct OwnerOverviewStats: Codable, Equatable, Sendable {
     public let ownerRelayConfigured: Bool
     public let ownerRelaySource: String
     public let ownerRelayKeyId: String?
-    public let totalPurchasedCents: Int
-    public let totalCreditSecondsGranted: Int
-    public let totalCreditSecondsUsed: Int
-    public let totalCreditSecondsRemaining: Int
     public let externalIdGuard: OwnerExternalIdGuard?
     public let technicians: [OwnerTechnicianSummary]
-    public let recentLots: [OwnerCreditLotRecord]
+    public let authorizedTechnicians: [AuthorizedTechnicianEntry]?
 }
 
 public struct SessionHistoryPolicy: Codable, Equatable, Sendable {

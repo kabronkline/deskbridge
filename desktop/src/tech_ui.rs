@@ -92,9 +92,8 @@ pub struct TechUiState {
     pub turn_show_account_id: bool,
     pub owner_turn_key_draft: String,
     pub owner_turn_token_draft: String,
-    pub owner_grant_email_draft: String,
-    pub owner_grant_hours_draft: String,
-    pub owner_grant_note_draft: String,
+    pub owner_tech_email_draft: String,
+    pub owner_tech_note_draft: String,
 
     // Live viewer state
     pub interactive: bool,
@@ -161,9 +160,8 @@ impl Default for TechUiState {
             turn_show_account_id: false,
             owner_turn_key_draft: String::new(),
             owner_turn_token_draft: String::new(),
-            owner_grant_email_draft: String::new(),
-            owner_grant_hours_draft: "10".into(),
-            owner_grant_note_draft: String::new(),
+            owner_tech_email_draft: String::new(),
+            owner_tech_note_draft: String::new(),
             interactive: true,
             view_mode: TechViewMode::Fit,
             zoom_pct: 100,
@@ -539,17 +537,6 @@ pub fn render_technician_console(
                         }
                         "byo_turn" => {
                             badge(ui, "BYO Cloudflare TURN", EMERALD_SOFT, EMERALD_TEXT);
-                        }
-                        "metered_credits" => {
-                            let mins = rs.credit_seconds_remaining / 60;
-                            let hrs = mins / 60;
-                            let rem_m = mins % 60;
-                            badge(
-                                ui,
-                                &format!("Metered Credits · {hrs}h {rem_m}m"),
-                                EMERALD_SOFT,
-                                EMERALD_TEXT,
-                            );
                         }
                         _ => {
                             badge(ui, "Relay Setup Required", AMBER_SOFT, AMBER_TEXT);

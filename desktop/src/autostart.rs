@@ -15,9 +15,6 @@ pub fn is_msix_packaged() -> bool {
 pub fn is_mas_sandboxed() -> bool {
     #[cfg(target_os = "macos")]
     {
-        if cfg!(feature = "mac-app-store") {
-            return true;
-        }
         if env::var_os("APP_SANDBOX_CONTAINER_ID").is_some() {
             return true;
         }

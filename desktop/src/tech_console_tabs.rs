@@ -68,23 +68,6 @@ pub fn render_console_tab_bar(
     });
 }
 
-fn format_relay_duration(sec: u64) -> String {
-    if sec == 0 {
-        return "0m".into();
-    }
-    let hrs = sec / 3600;
-    let mins = (sec % 3600) / 60;
-    if hrs > 0 && mins > 0 {
-        format!("{hrs}h {mins}m")
-    } else if hrs > 0 {
-        format!("{hrs}h")
-    } else if mins > 0 {
-        format!("{mins}m")
-    } else {
-        format!("{sec}s")
-    }
-}
-
 pub fn render_sessions_tab(
     state: &mut TechUiState,
     ui: &mut egui::Ui,
@@ -939,14 +922,11 @@ pub fn render_turn_settings_tab(
     toast_fn: &mut dyn FnMut(&str),
     open_legal_modal: &mut bool,
 ) {
-    let is_mas = crate::autostart::is_mas_sandboxed();
-    let is_msix = crate::autostart::is_msix_packaged();
-
-    // Option 1 / 2 / 3 Relay Mode & 12-Month Metered Credit Packs Card
+    // Relay Mode & Free BYO Cloudflare TURN Status Card
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("NAT Relay & 12-Month Metered Credits")
+                RichText::new("NAT Relay & Transport Policy")
                     .font(FontId::proportional(16.0))
                     .strong()
                     .color(TEXT_PRIMARY),
@@ -956,7 +936,7 @@ pub fn render_turn_settings_tab(
         ui.add_space(4.0);
         ui.add(
             egui::Label::new(
-                RichText::new("Credits are only deducted when traffic relays via Cloudflare TURN or Edge WebSocket (never for direct peer-to-peer). Unused hours expire 12 months from purchase and never auto-renew.")
+                RichText::new("Direct peer-to-peer WebRTC runs directly between devices with zero relay usage. When NAT traversal requires a relay, DeskBridge uses the Instance Owner's Cloudflare TURN key (if authorized) or your free BYO Cloudflare Realtime TURN key below.")
                     .size(12.0)
                     .color(TEXT_SECONDARY),
             )
@@ -970,11 +950,10 @@ pub fn render_turn_settings_tab(
                 ui.add_enabled_ui(!tech_snap.relay_busy, |ui| {
                     let mut modes: Vec<(&str, &str)> = vec![
                         ("auto", "Auto (Smart)"),
-                        ("metered_credits", "Option 1: Metered Credits"),
-                        ("byo_turn", "Option 2: BYO Cloudflare TURN"),
+                        ("byo_turn", "BYO Cloudflare TURN"),
                     ];
                     if rs.is_owner {
-                        modes.push(("owner_free", "Option 3: Owner Free"));
+                        modes.push(("owner_free", "Owner Free Instance Relay"));
                     }
                     for (mode_id, mode_label) in modes {
                         let selected = rs.preferred_mode == mode_id;
@@ -994,153 +973,25 @@ pub fn render_turn_settings_tab(
 
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                let rem_fmt = format_relay_duration(rs.credit_seconds_remaining);
-                badge(
-                    ui,
-                    &format!("Prepaid Balance: {rem_fmt}"),
-                    if rs.credit_seconds_remaining > 0 { EMERALD_SOFT } else { BG_INSET },
-                    if rs.credit_seconds_remaining > 0 { EMERALD_TEXT } else { TEXT_MUTED },
-                );
                 if rs.is_owner {
-                    badge(ui, "Instance Owner: Unlimited Free Instance Relay", AMBER_SOFT, AMBER_TEXT);
+                    badge(ui, "Instance Owner: Free Instance Relay Active", AMBER_SOFT, AMBER_TEXT);
+                } else if rs.turn_status.configured {
+                    badge(ui, "BYO Cloudflare TURN Ready", EMERALD_SOFT, EMERALD_TEXT);
+                } else {
+                    badge(ui, "BYO Cloudflare TURN Required", AMBER_SOFT, AMBER_TEXT);
                 }
                 if rs.relay_constraints.max_bitrate_bps > 0 {
                     let mbps = rs.relay_constraints.max_bitrate_bps as f64 / 1_000_000.0;
                     ui.label(
-                        RichText::new(format!("Fair-use ceiling: {mbps:.1} Mbps"))
+                        RichText::new(format!("Relay ceiling: {mbps:.1} Mbps"))
                             .size(11.5)
                             .color(TEXT_MUTED),
                     );
                 }
             });
-
-            if !rs.credit_packs.is_empty() {
-                ui.add_space(10.0);
-                ui.label(
-                    RichText::new("One-Time Prepaid Relay Credit Packs (12-Month Expiry · Non-Renewing)")
-                        .size(13.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
-                );
-                ui.add_space(6.0);
-                ui.add_enabled_ui(!tech_snap.billing_busy, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        for pack in &rs.credit_packs {
-                            card_frame(ui, BG_INSET, BORDER_SUBTLE, |ui| {
-                                ui.set_min_width(190.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&pack.name).strong().color(TEXT_PRIMARY));
-                                    if let Some(b) = &pack.badge {
-                                        badge(ui, b, AMBER_SOFT, AMBER_TEXT);
-                                    }
-                                });
-                                let price_text = if is_mas {
-                                    tech_snap
-                                        .apple_prices
-                                        .get(&pack.apple_product_id)
-                                        .cloned()
-                                        .unwrap_or_else(|| pack.price_label.clone())
-                                } else if is_msix {
-                                    pack.ms_store_product_id
-                                        .as_deref()
-                                        .and_then(|id| tech_snap.ms_store_prices.get(id))
-                                        .cloned()
-                                        .unwrap_or_else(|| pack.price_label.clone())
-                                } else {
-                                    pack.price_label.clone()
-                                };
-                                ui.label(
-                                    RichText::new(format!("{price_text} · One-time (12 months)"))
-                                        .size(12.0)
-                                        .color(SKY),
-                                );
-                                ui.add_space(4.0);
-                                if is_mas {
-                                    if rs.payment_providers.apple_iap {
-                                        if primary_btn(ui, "Buy via App Store", EMERALD).clicked() {
-                                            let _ = tech_tx.send(TechCommand::PurchaseApplePack(pack.id.clone()));
-                                        }
-                                    }
-                                } else if is_msix {
-                                    let has_ms_id = pack
-                                        .ms_store_product_id
-                                        .as_deref()
-                                        .is_some_and(|s| !s.trim().is_empty());
-                                    if rs.payment_providers.ms_store_iap && has_ms_id {
-                                        if primary_btn(ui, "Buy via Microsoft Store", EMERALD).clicked() {
-                                            let _ = tech_tx.send(TechCommand::PurchaseMsStorePack(pack.id.clone()));
-                                        }
-                                    } else {
-                                        ui.label(
-                                            RichText::new("Store add-on unavailable on this build.")
-                                                .size(11.0)
-                                                .color(TEXT_MUTED),
-                                        );
-                                    }
-                                } else if rs.payment_providers.stripe {
-                                    if primary_btn(ui, "Buy via Stripe", EMERALD).clicked() {
-                                        let _ = tech_tx.send(TechCommand::StartStripePackCheckout(pack.id.clone()));
-                                    }
-                                } else {
-                                    ui.label(
-                                        RichText::new("Stripe not configured on this server; connect BYO TURN below.")
-                                            .size(11.0)
-                                            .color(TEXT_MUTED),
-                                    );
-                                }
-                            });
-                        }
-                    });
-                });
-
-                if is_mas {
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if secondary_btn(ui, "Restore Pending Apple Purchases").clicked() {
-                            let _ = tech_tx.send(TechCommand::RestoreApplePendingPurchases);
-                        }
-                        if ui.link("Terms of Use").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/terms");
-                        }
-                        if ui.link("Privacy Policy").clicked() {
-                            let _ = open::that("https://support.kabronkline.com/privacy");
-                        }
-                    });
-                } else if is_msix && rs.payment_providers.ms_store_iap {
-                    ui.add_space(6.0);
-                    if secondary_btn(ui, "Sync Pending Store Purchases").clicked() {
-                        let _ = tech_tx.send(TechCommand::RestoreMsStorePendingPurchases);
-                    }
-                }
-            }
-
-            if !rs.active_lots.is_empty() {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(format!("Active Credit Lots ({}):", rs.active_lots.len()))
-                        .size(12.0)
-                        .strong()
-                        .color(TEXT_SECONDARY),
-                );
-                for lot in rs.active_lots.iter().take(6) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "• {} ({}) — {} / {} remaining",
-                                lot.pack_name,
-                                lot.provider,
-                                format_relay_duration(lot.available_seconds),
-                                format_relay_duration(lot.total_seconds)
-                            ))
-                            .size(11.5)
-                            .color(TEXT_SECONDARY),
-                        );
-                    });
-                }
-            }
         } else {
             ui.label(
-                RichText::new("Loading relay & credit status...")
+                RichText::new("Loading relay status...")
                     .size(12.0)
                     .color(TEXT_MUTED),
             );
@@ -1148,11 +999,11 @@ pub fn render_turn_settings_tab(
     });
 
     ui.add_space(12.0);
-    // Option 2: BYO Cloudflare Realtime TURN Card
+    // BYO Cloudflare Realtime TURN Card
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("Option 2: Bring-Your-Own Cloudflare Realtime TURN")
+                RichText::new("Bring-Your-Own Cloudflare Realtime TURN (Free)")
                     .font(FontId::proportional(16.0))
                     .strong()
                     .color(TEXT_PRIMARY),
@@ -1547,22 +1398,6 @@ pub fn render_owner_tab(
                     BG_INSET,
                     TEXT_PRIMARY,
                 );
-                badge(
-                    ui,
-                    &format!("Revenue: ${:.2}", ov.total_purchased_cents as f64 / 100.0),
-                    EMERALD_SOFT,
-                    EMERALD_TEXT,
-                );
-                badge(
-                    ui,
-                    &format!(
-                        "Credits Remaining: {} (Used: {})",
-                        format_relay_duration(ov.total_credit_seconds_remaining),
-                        format_relay_duration(ov.total_credit_seconds_used)
-                    ),
-                    BG_INSET,
-                    SKY,
-                );
             });
         } else {
             ui.add_space(6.0);
@@ -1640,50 +1475,6 @@ pub fn render_owner_tab(
                 }
             });
         });
-    });
-
-    ui.add_space(12.0);
-    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
-        ui.label(
-            RichText::new("Grant 12-Month Promotional Credits")
-                .font(FontId::proportional(15.0))
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(6.0);
-        ui.add_enabled_ui(!tech_snap.owner_busy, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_grant_email_draft)
-                        .desired_width(210.0)
-                        .hint_text("technician@email.com"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_grant_hours_draft)
-                        .desired_width(70.0)
-                        .hint_text("Hours"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_grant_note_draft)
-                        .desired_width(160.0)
-                        .hint_text("Optional note"),
-                );
-                if primary_btn(ui, "Grant Credits", EMERALD).clicked() {
-                    if let Ok(hrs) = state.owner_grant_hours_draft.trim().parse::<f64>() {
-                        if !state.owner_grant_email_draft.trim().is_empty() && hrs > 0.0 {
-                            let note = state.owner_grant_note_draft.trim().to_string();
-                            let _ = tech_tx.send(TechCommand::OwnerGrantCredits {
-                                email: state.owner_grant_email_draft.trim().to_string(),
-                                hours: hrs,
-                                note: (!note.is_empty()).then_some(note),
-                            });
-                            state.owner_grant_email_draft.clear();
-                            state.owner_grant_note_draft.clear();
-                        }
-                    }
-                }
-            });
-        });
 
         if let Some(ov) = &tech_snap.owner_stats {
             if let Some(guard) = &ov.external_id_guard {
@@ -1711,7 +1502,7 @@ pub fn render_owner_tab(
             if !ov.technicians.is_empty() {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new(format!("Technicians ({})", ov.technicians.len()))
+                    RichText::new(format!("Recent Active Technicians ({})", ov.technicians.len()))
                         .size(12.5)
                         .strong()
                         .color(TEXT_SECONDARY),
@@ -1720,11 +1511,9 @@ pub fn render_owner_tab(
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "{} · mode {} · bal {} · used {}{}",
+                                "{} · mode {}{}",
                                 t.email,
                                 t.effective_mode,
-                                format_relay_duration(t.credit_seconds_remaining),
-                                format_relay_duration(t.credit_seconds_used),
                                 if t.turn_linked { " · BYO TURN" } else { "" }
                             ))
                             .size(11.5)
@@ -1733,29 +1522,78 @@ pub fn render_owner_tab(
                     });
                 }
             }
+        }
+    });
 
-            if !ov.recent_lots.is_empty() {
-                ui.add_space(10.0);
-                ui.label(RichText::new("Recent Credit Lots").size(12.5).strong().color(TEXT_SECONDARY));
-                for lot in ov.recent_lots.iter().take(12) {
+    ui.add_space(12.0);
+    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
+        ui.label(
+            RichText::new("Authorized Technician Emails")
+                .font(FontId::proportional(15.0))
+                .strong()
+                .color(TEXT_PRIMARY),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new("Register specific user emails allowed to sign in as Technicians using Google, Microsoft, Apple, or DeskBridge Account. Owners listed in OWNER_EMAILS are always authorized.")
+                    .size(12.0)
+                    .color(TEXT_SECONDARY),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        ui.add_enabled_ui(!tech_snap.owner_busy, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.owner_tech_email_draft)
+                        .desired_width(220.0)
+                        .hint_text("technician@company.com"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.owner_tech_note_draft)
+                        .desired_width(180.0)
+                        .hint_text("Optional label / note"),
+                );
+                if primary_btn(ui, "Register Email", EMERALD).clicked()
+                    && !state.owner_tech_email_draft.trim().is_empty()
+                {
+                    let email = state.owner_tech_email_draft.trim().to_string();
+                    let note = state.owner_tech_note_draft.trim().to_string();
+                    let _ = tech_tx.send(TechCommand::OwnerRegisterTechnician {
+                        email,
+                        note: (!note.is_empty()).then_some(note),
+                    });
+                    state.owner_tech_email_draft.clear();
+                    state.owner_tech_note_draft.clear();
+                }
+            });
+        });
+
+        if let Some(ov) = &tech_snap.owner_stats {
+            ui.add_space(8.0);
+            if ov.authorized_technicians.is_empty() {
+                ui.label(
+                    RichText::new("No extra technician emails registered yet (only Owner emails can sign in).")
+                        .size(11.5)
+                        .color(TEXT_MUTED),
+                );
+            } else {
+                for entry in &ov.authorized_technicians {
                     ui.horizontal_wrapped(|ui| {
+                        let note_str = entry
+                            .note
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .map(|s| format!(" ({s})"))
+                            .unwrap_or_default();
                         ui.label(
-                            RichText::new(format!(
-                                "{} · {} ({}) · rem {}",
-                                lot.email,
-                                lot.pack_name,
-                                lot.provider,
-                                format_relay_duration(lot.available_seconds)
-                            ))
-                            .size(11.5)
-                            .color(TEXT_SECONDARY),
+                            RichText::new(format!("{}{}", entry.email, note_str))
+                                .size(12.0)
+                                .color(TEXT_PRIMARY),
                         );
-                        if lot.revoked_at.is_none() && lot.remaining_seconds > 0 {
-                            if secondary_btn(ui, "Revoke").clicked() {
-                                let _ = tech_tx.send(TechCommand::OwnerRevokeCreditLot(lot.lot_id.clone()));
-                            }
-                        } else if lot.revoked_at.is_some() {
-                            badge(ui, "Revoked", RED_SOFT, RED_TEXT);
+                        if secondary_btn(ui, "Remove").clicked() {
+                            let _ = tech_tx.send(TechCommand::OwnerRemoveTechnician(entry.email.clone()));
                         }
                     });
                 }

@@ -63,8 +63,6 @@ jobs:
         shell: bash
         run: cargo check --manifest-path desktop/Cargo.toml
 
-      - name: Validate macOS plists and Mac App Store packaging script
+      - name: Validate macOS plists
         shell: bash
-        run: |
-          plutil -lint desktop/Info.plist desktop/mac/entitlements.mac.plist desktop/mac/entitlements.mas.plist
-          bash -n desktop/scripts/build-mas.sh
+        run: plutil -lint desktop/Info.plist desktop/mac/entitlements.mac.plist

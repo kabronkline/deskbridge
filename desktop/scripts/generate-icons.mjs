@@ -3,12 +3,10 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
-// Pure-Node crisp RGBA PNG icon & Microsoft Store MSIX asset generator (zero native deps required)
+// Pure-Node crisp RGBA PNG icon generator (zero native deps required)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.resolve(__dirname, '../build-resources');
-const appxDir = path.join(outDir, 'appx');
 fs.mkdirSync(outDir, { recursive: true });
-fs.mkdirSync(appxDir, { recursive: true });
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -137,21 +135,4 @@ function createIconPng(width, height = width, options = {}) {
 fs.writeFileSync(path.join(outDir, 'icon.png'), createIconPng(512, 512));
 fs.writeFileSync(path.join(outDir, 'tray.png'), createIconPng(32, 32));
 
-// Microsoft Store MSIX visual assets (desktop/build-resources/appx/)
-const slateBg = [2, 6, 23, 255]; // #020617
-const msixAssets = [
-  ['StoreLogo.png', createIconPng(50, 50)],
-  ['Square44x44Logo.png', createIconPng(44, 44)],
-  ['Square150x150Logo.png', createIconPng(150, 150, { background: slateBg, padding: 0.14 })],
-  ['Wide310x150Logo.png', createIconPng(310, 150, { background: slateBg, padding: 0.14 })],
-  ['SmallTile.png', createIconPng(71, 71, { background: slateBg, padding: 0.12 })],
-  ['LargeTile.png', createIconPng(310, 310, { background: slateBg, padding: 0.18 })],
-  ['BadgeLogo.png', createIconPng(24, 24, { monochrome: true, padding: 0.08 })],
-  ['SplashScreen.png', createIconPng(620, 300, { background: slateBg, padding: 0.16 })],
-];
-
-for (const [name, buf] of msixAssets) {
-  fs.writeFileSync(path.join(appxDir, name), buf);
-}
-
-console.log('Generated DeskBridge app icons & MSIX Store assets in build-resources/');
+console.log('Generated DeskBridge app icons in build-resources/');

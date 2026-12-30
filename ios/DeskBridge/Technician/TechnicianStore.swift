@@ -64,7 +64,6 @@ public final class TechnicianStore: ObservableObject {
     private let api = DeskBridgeAPI()
     private let googleAuth = GoogleAuthService()
     private let settings: AppSettings
-    public let storeKit = StoreKitManager()
     private var pendingAppleNonce: String?
 
     public var currentToken: String? {
@@ -73,25 +72,6 @@ public final class TechnicianStore: ObservableObject {
 
     public init(settings: AppSettings) {
         self.settings = settings
-        self.storeKit.onVerifiedJWS = { [weak self] jws in
-            guard let self, let tok = self.currentToken, !tok.isEmpty else { return false }
-            do {
-                let res = try await self.api.verifyApplePurchase(
-                    baseURL: self.settings.normalizedServerURL,
-                    token: tok,
-                    signedTransactionInfo: jws
-                )
-                if let rs = res.relayStatus {
-                    self.relayStatus = rs
-                    self.turnStatus = rs.turnStatus
-                    if rs.ready { self.turnRequiresSetupBanner = false }
-                }
-                self.statusMessage = "12-month relay credits synced to your account!"
-                return true
-            } catch {
-                return false
-            }
-        }
         if let token = currentToken, !token.isEmpty {
             Task { await refreshAccount() }
         }
@@ -235,23 +215,6 @@ public final class TechnicianStore: ObservableObject {
             legalStatus = me.legal
             if me.authenticated {
                 await refreshConsole()
-                let pids = relayStatus?.creditPacks.map(\.appleProductId).filter { !$0.isEmpty } ?? StoreKitManager.defaultProductIds
-                await storeKit.loadProducts(productIds: pids)
-                await storeKit.syncUnfinishedTransactions(productIds: pids, syncAppStore: false) { [weak self] jws in
-                    guard let self, let tok = self.currentToken, !tok.isEmpty else {
-                        throw APIError.unauthorized
-                    }
-                    let res = try await self.api.verifyApplePurchase(
-                        baseURL: self.settings.normalizedServerURL,
-                        token: tok,
-                        signedTransactionInfo: jws
-                    )
-                    if let rs = res.relayStatus {
-                        self.relayStatus = rs
-                        self.turnStatus = rs.turnStatus
-                        if rs.ready { self.turnRequiresSetupBanner = false }
-                    }
-                }
                 if me.legal?.accepted == false {
                     showLegalSheet = true
                 }
@@ -530,7 +493,7 @@ public final class TechnicianStore: ObservableObject {
         }
     }
 
-    // MARK: - Metered Relay Modes, Apple StoreKit 2 & Owner Dashboard
+    // MARK: - Relay Modes & Owner Dashboard
 
     public func refreshRelayStatus() async {
         guard let token = currentToken, !token.isEmpty else { return }
@@ -542,10 +505,6 @@ public final class TechnicianStore: ObservableObject {
                 relayStatus = rs
                 turnStatus = rs.turnStatus
                 if rs.ready { turnRequiresSetupBanner = false }
-                let pids = rs.creditPacks.map(\.appleProductId).filter { !$0.isEmpty }
-                if !pids.isEmpty {
-                    await storeKit.loadProducts(productIds: pids)
-                }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -571,51 +530,6 @@ public final class TechnicianStore: ObservableObject {
             }
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-
-    public func purchaseApplePack(_ pack: RelayCreditPack) async {
-        guard let token = currentToken, !token.isEmpty else { return }
-        await storeKit.purchase(productId: pack.appleProductId) { [weak self] jws in
-            guard let self else { throw APIError.invalidResponse }
-            let res = try await self.api.verifyApplePurchase(
-                baseURL: self.settings.normalizedServerURL,
-                token: token,
-                signedTransactionInfo: jws
-            )
-            if let rs = res.relayStatus {
-                self.relayStatus = rs
-                self.turnStatus = rs.turnStatus
-                if rs.ready { self.turnRequiresSetupBanner = false }
-            }
-        }
-        if let err = storeKit.errorMessage {
-            errorMessage = err
-        } else if let ok = storeKit.statusMessage {
-            statusMessage = ok
-        }
-    }
-
-    public func restorePendingApplePurchases() async {
-        guard let token = currentToken, !token.isEmpty else { return }
-        let pids = relayStatus?.creditPacks.map(\.appleProductId).filter { !$0.isEmpty } ?? StoreKitManager.defaultProductIds
-        await storeKit.syncUnfinishedTransactions(productIds: pids, syncAppStore: true) { [weak self] jws in
-            guard let self else { throw APIError.invalidResponse }
-            let res = try await self.api.verifyApplePurchase(
-                baseURL: self.settings.normalizedServerURL,
-                token: token,
-                signedTransactionInfo: jws
-            )
-            if let rs = res.relayStatus {
-                self.relayStatus = rs
-                self.turnStatus = rs.turnStatus
-                if rs.ready { self.turnRequiresSetupBanner = false }
-            }
-        }
-        if let err = storeKit.errorMessage {
-            errorMessage = err
-        } else if let ok = storeKit.statusMessage {
-            statusMessage = ok
         }
     }
 
@@ -652,33 +566,37 @@ public final class TechnicianStore: ObservableObject {
         }
     }
 
-    public func ownerGrantCredits(email: String, hours: Double, note: String?) async {
+    public func ownerRegisterTechnician(email: String, note: String?) async {
         guard let token = currentToken, !token.isEmpty else { return }
         ownerBusy = true
         ownerError = nil
         defer { ownerBusy = false }
         do {
-            try await api.ownerGrantCredits(
+            try await api.ownerRegisterTechnician(
                 baseURL: settings.normalizedServerURL,
                 token: token,
                 email: email,
-                hours: hours,
                 note: note
             )
-            statusMessage = "Granted \(hours)h 12-month credits to \(email)."
+            statusMessage = "Registered \(email) as an authorized Technician."
             await refreshOwnerOverview()
         } catch {
             ownerError = error.localizedDescription
         }
     }
 
-    public func ownerRevokeCreditLot(lotId: String) async {
+    public func ownerRemoveTechnician(email: String) async {
         guard let token = currentToken, !token.isEmpty else { return }
         ownerBusy = true
+        ownerError = nil
         defer { ownerBusy = false }
         do {
-            try await api.ownerRevokeCreditLot(baseURL: settings.normalizedServerURL, token: token, lotId: lotId)
-            statusMessage = "Revoked credit lot."
+            try await api.ownerRemoveTechnician(
+                baseURL: settings.normalizedServerURL,
+                token: token,
+                email: email
+            )
+            statusMessage = "Removed Technician access for \(email)."
             await refreshOwnerOverview()
         } catch {
             ownerError = error.localizedDescription
