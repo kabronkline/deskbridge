@@ -34,7 +34,7 @@ pub fn render_console_tab_bar(
             (TechConsoleTab::Sessions, "Sessions"),
             (TechConsoleTab::Devices, "Devices"),
             (TechConsoleTab::AiMcp, "AI & MCP"),
-            (TechConsoleTab::TurnSettings, "Relay & Settings"),
+            (TechConsoleTab::TurnSettings, "Settings"),
         ];
         if is_admin {
             tabs.push((TechConsoleTab::Admin, "Admin"));
@@ -57,9 +57,6 @@ pub fn render_console_tab_bar(
                 state.console_tab = tab;
                 if tab == TechConsoleTab::AiMcp {
                     let _ = tech_tx.send(TechCommand::RefreshMcpData);
-                } else if tab == TechConsoleTab::TurnSettings {
-                    let _ = tech_tx.send(TechCommand::RefreshRelayStatus);
-                    let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
                 } else if tab == TechConsoleTab::Admin {
                     let _ = tech_tx.send(TechCommand::RefreshAdminOverview);
                 }
@@ -80,37 +77,6 @@ pub fn render_sessions_tab(
     if !state.security_key_init_done {
         state.create_use_security_key = snap.config.preferences.technician.use_security_key_by_default;
         state.security_key_init_done = true;
-    }
-
-    let relay_ready = tech_snap
-        .relay_status
-        .as_ref()
-        .map(|r| r.ready)
-        .unwrap_or_else(|| tech_snap.turn_status.as_ref().is_some_and(|t| t.configured));
-    if !relay_ready || tech_snap.turn_requires_setup_banner {
-        card_frame(ui, BG_CARD, AMBER, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Choose a NAT Relay Option to Start Sessions")
-                            .font(FontId::proportional(15.0))
-                            .strong()
-                            .color(TEXT_PRIMARY),
-                    );
-                    ui.label(
-                        RichText::new("Direct UDP P2P is always free. Configure either 12-Month Metered Relay Credits or your own free Cloudflare Realtime TURN key before creating sessions.")
-                            .size(12.0)
-                            .color(TEXT_SECONDARY),
-                    );
-                });
-                if primary_btn(ui, "Open Relay & Credits ->", SKY).clicked() {
-                    state.console_tab = TechConsoleTab::TurnSettings;
-                    let _ = tech_tx.send(TechCommand::RefreshRelayStatus);
-                    let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
-                }
-            });
-        });
-        ui.add_space(10.0);
     }
 
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
@@ -911,348 +877,17 @@ pub fn render_ai_mcp_tab(
 }
 
 pub fn render_turn_settings_tab(
-    state: &mut TechUiState,
+    _state: &mut TechUiState,
     ui: &mut egui::Ui,
     snap: &SharedState,
-    tech_snap: &TechState,
+    _tech_snap: &TechState,
     cmd_tx: &mpsc::UnboundedSender<UiCommand>,
-    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+    _tech_tx: &mpsc::UnboundedSender<TechCommand>,
     server_url_draft: &mut String,
     shared: &Arc<Mutex<SharedState>>,
     toast_fn: &mut dyn FnMut(&str),
     open_legal_modal: &mut bool,
 ) {
-    // Relay Mode & Free BYO Cloudflare TURN Status Card
-    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new("NAT Relay & Transport Policy")
-                    .font(FontId::proportional(16.0))
-                    .strong()
-                    .color(TEXT_PRIMARY),
-            );
-            badge(ui, "Direct UDP P2P: Always Free", EMERALD_SOFT, EMERALD_TEXT);
-        });
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new("Direct peer-to-peer WebRTC runs directly between devices with zero relay usage. When NAT traversal requires a relay, DeskBridge uses the Instance Admin's Cloudflare TURN key (if authorized) or your free BYO Cloudflare Realtime TURN key below.")
-                    .size(12.0)
-                    .color(TEXT_SECONDARY),
-            )
-            .wrap(),
-        );
-        ui.add_space(8.0);
-
-        if let Some(rs) = &tech_snap.relay_status {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Relay Mode Preference:").size(12.5).strong().color(TEXT_PRIMARY));
-                ui.add_enabled_ui(!tech_snap.relay_busy, |ui| {
-                    let mut modes: Vec<(&str, &str)> = vec![
-                        ("auto", "Auto (Smart)"),
-                        ("byo_turn", "BYO Cloudflare TURN"),
-                    ];
-                    if rs.is_admin {
-                        modes.push(("admin_free", "Admin Free Instance Relay"));
-                    }
-                    for (mode_id, mode_label) in modes {
-                        let selected = rs.preferred_mode == mode_id;
-                        if selected {
-                            if primary_btn(ui, mode_label, SKY).clicked() {
-                                let _ = tech_tx.send(TechCommand::SetRelayMode(mode_id.to_string()));
-                            }
-                        } else if secondary_btn(ui, mode_label).clicked() {
-                            let _ = tech_tx.send(TechCommand::SetRelayMode(mode_id.to_string()));
-                        }
-                    }
-                });
-                if secondary_btn(ui, "Refresh Status").clicked() {
-                    let _ = tech_tx.send(TechCommand::RefreshRelayStatus);
-                }
-            });
-
-            ui.add_space(8.0);
-            ui.horizontal_wrapped(|ui| {
-                if rs.is_admin {
-                    badge(ui, "Instance Admin: Free Instance Relay Active", AMBER_SOFT, AMBER_TEXT);
-                } else if rs.turn_status.configured {
-                    badge(ui, "BYO Cloudflare TURN Ready", EMERALD_SOFT, EMERALD_TEXT);
-                } else {
-                    badge(ui, "BYO Cloudflare TURN Required", AMBER_SOFT, AMBER_TEXT);
-                }
-                if rs.relay_constraints.max_bitrate_bps > 0 {
-                    let mbps = rs.relay_constraints.max_bitrate_bps as f64 / 1_000_000.0;
-                    ui.label(
-                        RichText::new(format!("Relay ceiling: {mbps:.1} Mbps"))
-                            .size(11.5)
-                            .color(TEXT_MUTED),
-                    );
-                }
-            });
-        } else {
-            ui.label(
-                RichText::new("Loading relay status...")
-                    .size(12.0)
-                    .color(TEXT_MUTED),
-            );
-        }
-    });
-
-    ui.add_space(12.0);
-    // BYO Cloudflare Realtime TURN Card
-    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new("Bring-Your-Own Cloudflare Realtime TURN (Free)")
-                    .font(FontId::proportional(16.0))
-                    .strong()
-                    .color(TEXT_PRIMARY),
-            );
-            if let Some(t) = &tech_snap.turn_status {
-                if t.configured {
-                    let src = match t.source.as_str() {
-                        "cloudflare_oauth" => "1-Click OAuth",
-                        "cloudflare_api_token" => "Scoped API Token",
-                        "cloudflare_turn_key" => "Manual TURN Key",
-                        _ => "Connected",
-                    };
-                    badge(
-                        ui,
-                        &format!("Connected · {src}"),
-                        EMERALD_SOFT,
-                        EMERALD_TEXT,
-                    );
-                } else {
-                    badge(ui, "Setup Required", AMBER_SOFT, AMBER_TEXT);
-                }
-            }
-        });
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(
-                RichText::new("DeskBridge is free & open source. Connect your own free Cloudflare Realtime TURN key (1,000 GB/month free on Cloudflare) so firewall-blocked sessions relay over your account.")
-                    .size(12.5)
-                    .color(TEXT_SECONDARY),
-            )
-            .wrap(),
-        );
-        ui.add_space(8.0);
-
-        if let Some(t) = &tech_snap.turn_status {
-            if t.configured {
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(kid) = &t.turn_key_id {
-                        ui.label(
-                            RichText::new(format!("TURN Key ID: {kid}"))
-                                .font(FontId::monospace(12.0))
-                                .color(SKY),
-                        );
-                    }
-                    if let Some(acct) = &t.cloudflare_account_name {
-                        ui.label(
-                            RichText::new(format!("· Account: {acct}"))
-                                .size(12.0)
-                                .color(TEXT_SECONDARY),
-                        );
-                    }
-                });
-                if let Some(err) = &t.last_error {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!("Last TURN check error: {err}")).size(12.0).color(AMBER_TEXT));
-                }
-                ui.add_space(8.0);
-                ui.add_enabled_ui(!tech_snap.turn_busy, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if primary_btn(ui, "Test Live TURN", EMERALD).clicked() {
-                            let _ = tech_tx.send(TechCommand::TestTurnKey);
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
-                        }
-                        if secondary_btn(ui, "Disconnect TURN").clicked() {
-                            let _ = tech_tx.send(TechCommand::DisconnectTurnKey);
-                        }
-                    });
-                });
-                ui.add_space(10.0);
-            }
-
-            if t.oauth_available {
-                ui.label(
-                    RichText::new("Option 1 (Recommended): 1-Click Cloudflare OAuth")
-                        .strong()
-                        .size(13.0)
-                        .color(SKY),
-                );
-                ui.label(
-                    RichText::new("Opens Cloudflare in your browser, creates a scoped TURN key automatically, and revokes the onboarding OAuth token right after.")
-                        .size(12.0)
-                        .color(TEXT_MUTED),
-                );
-                ui.add_space(6.0);
-                ui.add_enabled_ui(!tech_snap.turn_busy, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if primary_btn(ui, "Connect Cloudflare (1-Click OAuth)", SKY).clicked() {
-                            let _ = tech_tx.send(TechCommand::OpenCloudflareOAuthTurn);
-                        }
-                        if secondary_btn(ui, "Refresh Status").clicked() {
-                            let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
-                        }
-                    });
-                });
-                ui.add_space(10.0);
-            }
-
-            ui.label(
-                RichText::new(if t.oauth_available {
-                    "Option 2: Pre-Filled Scoped API Token"
-                } else {
-                    "Option 1 (Recommended): Pre-Filled Scoped API Token"
-                })
-                .strong()
-                .size(13.0)
-                .color(EMERALD_TEXT),
-            );
-            ui.label(
-                RichText::new("Pre-selects Realtime:Admin and Account Settings:Read. Temporary token is used once to create your TURN key and never stored.")
-                    .size(12.0)
-                    .color(TEXT_MUTED),
-            );
-            ui.add_space(6.0);
-            let template_url = if t.scoped_token_template_url.is_empty() {
-                "https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22realtime%22%2C%22type%22%3A%22admin%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=DeskBridge+TURN+Onboarding".to_string()
-            } else {
-                t.scoped_token_template_url.clone()
-            };
-            ui.horizontal_wrapped(|ui| {
-                if secondary_btn(ui, "Open Pre-Filled Token Page").clicked() {
-                    let _ = open::that(&template_url);
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.turn_api_token_draft)
-                        .password(true)
-                        .desired_width(280.0)
-                        .hint_text("Paste temporary Cloudflare API token..."),
-                );
-                ui.add_enabled_ui(
-                    !tech_snap.turn_busy && !state.turn_api_token_draft.trim().is_empty(),
-                    |ui| {
-                        if primary_btn(ui, "Create & Link TURN Key", EMERALD).clicked() {
-                            let acct = if !state.turn_selected_account_id.trim().is_empty() {
-                                Some(state.turn_selected_account_id.trim().to_string())
-                            } else if !state.turn_account_id_draft.trim().is_empty() {
-                                Some(state.turn_account_id_draft.trim().to_string())
-                            } else {
-                                None
-                            };
-                            let _ = tech_tx.send(TechCommand::ProvisionTurnWithToken {
-                                api_token: state.turn_api_token_draft.clone(),
-                                account_id: acct,
-                            });
-                            state.turn_api_token_draft.clear();
-                        }
-                    },
-                );
-            });
-
-            if !tech_snap.turn_accounts.is_empty() {
-                ui.add_space(6.0);
-                if state.turn_selected_account_id.is_empty() {
-                    state.turn_selected_account_id = tech_snap.turn_accounts[0].id.clone();
-                }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Select Account:").size(12.0).color(AMBER_TEXT));
-                    egui::ComboBox::from_id_salt("cf_turn_acct_select")
-                        .selected_text(
-                            tech_snap
-                                .turn_accounts
-                                .iter()
-                                .find(|a| a.id == state.turn_selected_account_id)
-                                .map(|a| a.name.as_str())
-                                .unwrap_or("Choose Cloudflare Account"),
-                        )
-                        .show_ui(ui, |ui| {
-                            for a in &tech_snap.turn_accounts {
-                                ui.selectable_value(
-                                    &mut state.turn_selected_account_id,
-                                    a.id.clone(),
-                                    format!("{} ({}...)", a.name, &a.id[..8.min(a.id.len())]),
-                                );
-                            }
-                        });
-                });
-            }
-
-            ui.add_space(4.0);
-            if ui
-                .link(if state.turn_show_account_id {
-                    "Hide optional Account ID field"
-                } else {
-                    "Token lacks Account Settings Read? Enter Account ID"
-                })
-                .clicked()
-            {
-                state.turn_show_account_id = !state.turn_show_account_id;
-            }
-            if state.turn_show_account_id {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.turn_account_id_draft)
-                        .desired_width(280.0)
-                        .hint_text("Cloudflare Account ID (32-char hex)"),
-                );
-            }
-
-            ui.add_space(8.0);
-            if ui
-                .link(if state.turn_show_manual {
-                    "Hide manual TURN Key ID + Token form"
-                } else {
-                    "Already have a Cloudflare TURN Key ID + API Token? Paste manually"
-                })
-                .clicked()
-            {
-                state.turn_show_manual = !state.turn_show_manual;
-            }
-            if state.turn_show_manual {
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.turn_manual_key_id_draft)
-                            .desired_width(200.0)
-                            .hint_text("TURN Key ID"),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.turn_manual_token_draft)
-                            .password(true)
-                            .desired_width(220.0)
-                            .hint_text("TURN API Token"),
-                    );
-                    ui.add_enabled_ui(
-                        !tech_snap.turn_busy
-                            && !state.turn_manual_key_id_draft.trim().is_empty()
-                            && !state.turn_manual_token_draft.trim().is_empty(),
-                        |ui| {
-                            if primary_btn(ui, "Verify & Save", SKY).clicked() {
-                                let _ = tech_tx.send(TechCommand::SaveManualTurnKey {
-                                    turn_key_id: state.turn_manual_key_id_draft.clone(),
-                                    turn_api_token: state.turn_manual_token_draft.clone(),
-                                });
-                                state.turn_manual_key_id_draft.clear();
-                                state.turn_manual_token_draft.clear();
-                            }
-                        },
-                    );
-                });
-            }
-        } else {
-            ui.label(RichText::new("Click Refresh Status above to load Cloudflare TURN onboarding.").color(TEXT_MUTED));
-        }
-    });
-
-    ui.add_space(12.0);
     // Technician Defaults
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
         ui.label(
@@ -1405,76 +1040,6 @@ pub fn render_admin_tab(
                 let _ = tech_tx.send(TechCommand::RefreshAdminOverview);
             }
         }
-    });
-
-    ui.add_space(12.0);
-    card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
-        ui.label(
-            RichText::new("Instance Shared Cloudflare TURN Key")
-                .font(FontId::proportional(15.0))
-                .strong()
-                .color(TEXT_PRIMARY),
-        );
-        ui.add_space(4.0);
-        if let Some(ov) = &tech_snap.admin_stats {
-            ui.label(
-                RichText::new(format!(
-                    "Current source: {} {}",
-                    ov.admin_relay_source,
-                    ov.admin_relay_key_id
-                        .as_deref()
-                        .map(|k| format!("({k})"))
-                        .unwrap_or_default()
-                ))
-                .size(12.0)
-                .color(TEXT_SECONDARY),
-            );
-        }
-        ui.add_space(6.0);
-        ui.add_enabled_ui(!tech_snap.admin_busy, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if primary_btn(ui, "Use My Personal TURN Key", EMERALD).clicked() {
-                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
-                        action: "use_my_turn".into(),
-                        turn_key_id: None,
-                        turn_api_token: None,
-                    });
-                }
-                if secondary_btn(ui, "Clear Stored Instance TURN").clicked() {
-                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
-                        action: "clear".into(),
-                        turn_key_id: None,
-                        turn_api_token: None,
-                    });
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.admin_turn_key_draft)
-                        .desired_width(180.0)
-                        .hint_text("Instance TURN Key ID"),
-                );
-                ui.add(
-                    egui::TextEdit::singleline(&mut state.admin_turn_token_draft)
-                        .password(true)
-                        .desired_width(210.0)
-                        .hint_text("Instance TURN API Token"),
-                );
-                if primary_btn(ui, "Save Instance TURN", SKY).clicked()
-                    && !state.admin_turn_key_draft.trim().is_empty()
-                    && !state.admin_turn_token_draft.trim().is_empty()
-                {
-                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
-                        action: "manual".into(),
-                        turn_key_id: Some(state.admin_turn_key_draft.trim().to_string()),
-                        turn_api_token: Some(state.admin_turn_token_draft.trim().to_string()),
-                    });
-                    state.admin_turn_key_draft.clear();
-                    state.admin_turn_token_draft.clear();
-                }
-            });
-        });
 
         if let Some(ov) = &tech_snap.admin_stats {
             if let Some(guard) = &ov.external_id_guard {
@@ -1510,14 +1075,9 @@ pub fn render_admin_tab(
                 for t in ov.technicians.iter().take(15) {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(format!(
-                                "{} · mode {}{}",
-                                t.email,
-                                t.effective_mode,
-                                if t.turn_linked { " · BYO TURN" } else { "" }
-                            ))
-                            .size(11.5)
-                            .color(TEXT_SECONDARY),
+                            RichText::new(&t.email)
+                                .size(11.5)
+                                .color(TEXT_SECONDARY),
                         );
                     });
                 }

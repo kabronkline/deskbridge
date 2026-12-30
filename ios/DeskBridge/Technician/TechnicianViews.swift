@@ -251,7 +251,7 @@ public struct TechnicianWorkspaceView: View {
             case .sessions: return "Sessions"
             case .devices: return "Devices"
             case .aiMcp: return "AI & MCP"
-            case .account: return "Relay & Account"
+            case .account: return "Account"
             case .admin: return "Admin"
             }
         }
@@ -302,7 +302,7 @@ public struct TechnicianWorkspaceView: View {
     @ViewBuilder
     private func tabContent(_ tab: Tab) -> some View {
         switch tab {
-        case .sessions: TechSessionsTab(store: store, settings: settings) { selectedTab = .account }
+        case .sessions: TechSessionsTab(store: store, settings: settings)
         case .devices: TechDevicesTab(store: store)
         case .aiMcp: TechAiMcpTab(store: store, settings: settings)
         case .account: TechAccountTab(store: store, settings: settings)
@@ -314,7 +314,6 @@ public struct TechnicianWorkspaceView: View {
 private struct TechSessionsTab: View {
     @ObservedObject var store: TechnicianStore
     @ObservedObject var settings: AppSettings
-    var onOpenTurnSetup: () -> Void
     @State private var note = ""
     @State private var useSecurityKey = true
     @State private var historyQuery = ""
@@ -330,26 +329,6 @@ private struct TechSessionsTab: View {
                     }
                     if let err = store.errorMessage {
                         banner(err, color: DBTheme.danger)
-                    }
-
-                    let relayReady = store.relayStatus?.ready ?? (store.turnStatus?.configured == true)
-                    if !relayReady || store.turnRequiresSetupBanner {
-                        DBCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Label("Relay Setup Required", systemImage: "cloud.fill")
-                                    .font(.headline)
-                                    .foregroundColor(DBTheme.amber)
-                                Text("Direct UDP P2P is always free. Configure 12-Month Metered Relay Credits or connect your own free Cloudflare Realtime TURN key in Relay & Account before starting sessions.")
-                                    .font(.caption)
-                                    .foregroundColor(DBTheme.textSecondary)
-                                Button("Open Relay & Credits Setup") {
-                                    onOpenTurnSetup()
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(DBTheme.accent)
-                                .font(.caption.weight(.semibold))
-                            }
-                        }
                     }
 
                     // Create session card
@@ -687,26 +666,10 @@ private struct TechDevicesTab: View {
 private struct TechAccountTab: View {
     @ObservedObject var store: TechnicianStore
     @ObservedObject var settings: AppSettings
-    @State private var apiTokenDraft = ""
-    @State private var manualAccountIdDraft = ""
-    @State private var selectedAccountId = ""
-    @State private var showAccountIdField = false
-    @State private var manualKeyIdDraft = ""
-    @State private var manualKeyTokenDraft = ""
-    @State private var showManualForm = false
 
     init(store: TechnicianStore, settings: AppSettings) {
         self.store = store
         self.settings = settings
-    }
-
-    private func turnSourceLabel(_ source: String) -> String {
-        switch source {
-        case "cloudflare_oauth": return "1-Click OAuth"
-        case "cloudflare_api_token": return "Scoped API Token"
-        case "cloudflare_turn_key": return "Manual TURN Key"
-        default: return "Not Connected"
-        }
     }
 
     var body: some View {
@@ -734,151 +697,12 @@ private struct TechAccountTab: View {
                     }
                 }
 
-                Section("NAT Relay & Transport Policy") {
-                    if let rs = store.relayStatus {
-                        LabeledContent("Direct UDP P2P", value: "Always Free")
-                            .foregroundColor(DBTheme.emerald)
-                        if rs.isAdmin {
-                            LabeledContent("Admin Role", value: "Free Instance Relay Enabled")
-                                .foregroundColor(DBTheme.amber)
-                        }
-                        Picker(
-                            "Relay Preference",
-                            selection: Binding(
-                                get: { rs.preferredMode },
-                                set: { next in
-                                    Task { await store.setRelayPreferenceMode(next) }
-                                }
-                            )
-                        ) {
-                            Text("Auto (Smart)").tag("auto")
-                            Text("BYO Cloudflare TURN").tag("byo_turn")
-                            if rs.isAdmin {
-                                Text("Admin Free Instance Relay").tag("admin_free")
-                            }
-                        }
-                        .disabled(store.relayBusy)
-
-                        Text("Direct peer-to-peer WebRTC is always free. When strict NAT requires relaying, DeskBridge uses the Instance Admin TURN relay or your own free BYO Cloudflare Realtime TURN key configured below.")
-                            .font(.caption2)
-                            .foregroundColor(DBTheme.textSecondary)
-
-                        Button("Refresh Relay Status") {
-                            Task { await store.refreshRelayStatus() }
-                        }
-                        .disabled(store.relayBusy)
-
-                        HStack(spacing: 16) {
-                            Link("Terms of Use", destination: URL(string: "https://support.kabronkline.com/terms")!)
-                                .font(.caption)
-                            Link("Privacy Policy", destination: URL(string: "https://support.kabronkline.com/privacy")!)
-                                .font(.caption)
-                        }
-                    } else {
-                        Button("Load Relay Status") {
-                            Task { await store.refreshRelayStatus() }
-                        }
-                    }
-                }
-
-                Section("Bring-Your-Own Cloudflare Realtime TURN (Free)") {
-                    if let t = store.turnStatus {
-                        LabeledContent("Status", value: t.configured ? "Connected (\(turnSourceLabel(t.source)))" : "Setup Required")
-                            .foregroundColor(t.configured ? DBTheme.emerald : DBTheme.amber)
-                        if let kid = t.turnKeyId, !kid.isEmpty {
-                            LabeledContent("TURN Key ID", value: kid)
-                                .font(.caption.monospaced())
-                        }
-                        if let acct = t.cloudflareAccountName, !acct.isEmpty {
-                            LabeledContent("Cloudflare Account", value: acct)
-                        }
-                        if let err = t.lastError, !err.isEmpty {
-                            Text("Last error: \(err)")
-                                .font(.caption)
-                                .foregroundColor(DBTheme.danger)
-                        }
-
-                        if t.configured {
-                            Button("Test Live TURN Key") {
-                                Task { await store.testTurnKey() }
-                            }
-                            .disabled(store.turnBusy)
-
-                            Button("Disconnect TURN Key", role: .destructive) {
-                                Task { await store.disconnectTurnKey() }
-                            }
-                            .disabled(store.turnBusy)
-                        }
-
-                        if t.oauthAvailable, let oauthURL = store.cloudflareOAuthStartURL() {
-                            Link(destination: oauthURL) {
-                                Label("Connect Cloudflare (1-Click OAuth)", systemImage: "cloud.fill")
-                            }
-                            .foregroundColor(DBTheme.accent)
-                        }
-
-                        Button("Refresh TURN Status") {
-                            Task { await store.refreshTurnStatus() }
-                        }
-                        .disabled(store.turnBusy)
-
-                        let fallbackTemplate = "https://dash.cloudflare.com/?to=%2F%3Aaccount%2Fapi-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22realtime%22%2C%22type%22%3A%22admin%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&name=DeskBridge+TURN+Onboarding"
-                        if let tplURL = URL(string: t.scopedTokenTemplateUrl.isEmpty ? fallbackTemplate : t.scopedTokenTemplateUrl) {
-                            Link("Open Pre-Filled Token Page", destination: tplURL)
-                                .foregroundColor(DBTheme.emerald)
-                        }
-
-                        SecureField("Paste Scoped Cloudflare API Token", text: $apiTokenDraft)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-
-                        if !store.turnAccounts.isEmpty {
-                            Picker("Cloudflare Account", selection: $selectedAccountId) {
-                                ForEach(store.turnAccounts) { acct in
-                                    Text(acct.name).tag(acct.id)
-                                }
-                            }
-                        }
-
-                        Toggle("Specify Account ID manually", isOn: $showAccountIdField)
+                Section("Legal & Privacy") {
+                    HStack(spacing: 16) {
+                        Link("Terms of Use", destination: URL(string: "https://support.kabronkline.com/terms")!)
                             .font(.caption)
-                        if showAccountIdField {
-                            TextField("Cloudflare Account ID", text: $manualAccountIdDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        }
-
-                        Button("Create & Link TURN Key") {
-                            let tok = apiTokenDraft
-                            let chosen = !selectedAccountId.isEmpty
-                                ? selectedAccountId
-                                : (manualAccountIdDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : manualAccountIdDraft)
-                            apiTokenDraft = ""
-                            Task { await store.provisionTurnWithToken(apiToken: tok, accountId: chosen) }
-                        }
-                        .disabled(store.turnBusy || apiTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .foregroundColor(DBTheme.emerald)
-
-                        DisclosureGroup("Manual TURN Key ID + Token", isExpanded: $showManualForm) {
-                            TextField("TURN Key ID", text: $manualKeyIdDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            SecureField("TURN API Token", text: $manualKeyTokenDraft)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            Button("Verify & Save Manual TURN Key") {
-                                let kId = manualKeyIdDraft
-                                let kTok = manualKeyTokenDraft
-                                manualKeyIdDraft = ""
-                                manualKeyTokenDraft = ""
-                                Task { await store.saveManualTurnKey(turnKeyId: kId, turnApiToken: kTok) }
-                            }
-                            .disabled(store.turnBusy || manualKeyIdDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || manualKeyTokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        }
-                    } else {
-                        Button("Load TURN Status") {
-                            Task { await store.refreshTurnStatus() }
-                        }
+                        Link("Privacy Policy", destination: URL(string: "https://support.kabronkline.com/privacy")!)
+                            .font(.caption)
                     }
                 }
 
@@ -925,15 +749,7 @@ private struct TechAccountTab: View {
                     }
                 }
             }
-            .navigationTitle("Relay & Account")
-            .task {
-                if store.relayStatus == nil {
-                    await store.refreshRelayStatus()
-                }
-                if store.turnStatus == nil {
-                    await store.refreshTurnStatus()
-                }
-            }
+            .navigationTitle("Account")
         }
     }
 }

@@ -82,16 +82,7 @@ pub struct TechUiState {
     pub oauth_custom_redirect_draft: String,
     pub new_token_name_draft: String,
 
-    // Cloudflare TURN onboarding & Admin tab state
-    pub turn_api_token_draft: String,
-    pub turn_account_id_draft: String,
-    pub turn_selected_account_id: String,
-    pub turn_manual_key_id_draft: String,
-    pub turn_manual_token_draft: String,
-    pub turn_show_manual: bool,
-    pub turn_show_account_id: bool,
-    pub admin_turn_key_draft: String,
-    pub admin_turn_token_draft: String,
+    // Admin tab state
     pub admin_tech_email_draft: String,
     pub admin_tech_note_draft: String,
 
@@ -151,15 +142,6 @@ impl Default for TechUiState {
             oauth_app_name_draft: String::new(),
             oauth_custom_redirect_draft: String::new(),
             new_token_name_draft: "Headless CLI".into(),
-            turn_api_token_draft: String::new(),
-            turn_account_id_draft: String::new(),
-            turn_selected_account_id: String::new(),
-            turn_manual_key_id_draft: String::new(),
-            turn_manual_token_draft: String::new(),
-            turn_show_manual: false,
-            turn_show_account_id: false,
-            admin_turn_key_draft: String::new(),
-            admin_turn_token_draft: String::new(),
             admin_tech_email_draft: String::new(),
             admin_tech_note_draft: String::new(),
             interactive: true,
@@ -530,24 +512,8 @@ pub fn render_technician_console(
                     ui.label(RichText::new("Signed In").strong().color(TEXT_PRIMARY));
                 }
 
-                if let Some(rs) = &tech_snap.relay_status {
-                    match rs.effective_mode.as_str() {
-                        "admin_free" => {
-                            badge(ui, "Admin · Free Relay", AMBER_SOFT, AMBER_TEXT);
-                        }
-                        "byo_turn" => {
-                            badge(ui, "BYO Cloudflare TURN", EMERALD_SOFT, EMERALD_TEXT);
-                        }
-                        _ => {
-                            badge(ui, "Relay Setup Required", AMBER_SOFT, AMBER_TEXT);
-                        }
-                    }
-                } else if let Some(t) = &tech_snap.turn_status {
-                    if t.configured {
-                        badge(ui, "Cloudflare TURN Connected", EMERALD_SOFT, EMERALD_TEXT);
-                    } else {
-                        badge(ui, "Relay Setup Required", AMBER_SOFT, AMBER_TEXT);
-                    }
+                if tech_snap.relay_status.as_ref().is_some_and(|rs| rs.is_admin) {
+                    badge(ui, "Admin", AMBER_SOFT, AMBER_TEXT);
                 }
             });
             ui.add_space(8.0);

@@ -205,8 +205,6 @@ public struct TechAiMcpTab: View {
 
 public struct TechAdminTab: View {
     @ObservedObject var store: TechnicianStore
-    @State private var instKeyId = ""
-    @State private var instApiToken = ""
     @State private var regEmail = ""
     @State private var regNote = ""
 
@@ -229,33 +227,6 @@ public struct TechAdminTab: View {
                         LabeledContent("Sessions", value: "\(ov.sessionsActive) active / \(ov.sessionsTotal) total")
                         LabeledContent("Devices", value: "\(ov.devicesOnline) online / \(ov.devicesTotal) total")
                         LabeledContent("Technicians", value: "\(ov.technicianCount)")
-                    }
-
-                    Section("Instance Shared Cloudflare TURN") {
-                        LabeledContent("Source", value: ov.adminRelaySource)
-                        if let kid = ov.adminRelayKeyId, !kid.isEmpty {
-                            LabeledContent("TURN Key ID", value: kid).font(.caption.monospaced())
-                        }
-                        Button("Use My Personal TURN Key") {
-                            Task { await store.configureAdminInstanceTurn(action: "use_my_turn") }
-                        }
-                        .disabled(store.adminBusy)
-                        TextField("Instance TURN Key ID", text: $instKeyId)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SecureField("Instance TURN API Token", text: $instApiToken)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Save Instance TURN Key") {
-                            let k = instKeyId; let t = instApiToken
-                            instKeyId = ""; instApiToken = ""
-                            Task { await store.configureAdminInstanceTurn(action: "manual", turnKeyId: k, turnApiToken: t) }
-                        }
-                        .disabled(store.adminBusy || instKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || instApiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Clear Stored Instance TURN", role: .destructive) {
-                            Task { await store.configureAdminInstanceTurn(action: "clear") }
-                        }
-                        .disabled(store.adminBusy)
                     }
 
                     Section("Authorized Technician Emails") {
@@ -312,11 +283,7 @@ public struct TechAdminTab: View {
                     if !ov.technicians.isEmpty {
                         Section("Recent Active Technicians (\(ov.technicians.count))") {
                             ForEach(ov.technicians.prefix(20)) { t in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.email).font(.caption.bold())
-                                    Text("Mode: \(t.effectiveMode)\(t.turnLinked ? " · BYO TURN" : "")")
-                                        .font(.caption2).foregroundColor(DBTheme.textSecondary)
-                                }
+                                Text(t.email).font(.caption.bold())
                             }
                         }
                     }
