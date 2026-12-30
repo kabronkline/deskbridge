@@ -89,8 +89,9 @@ Why runFullTrust is required:
 3. No kernel drivers, no global hooks (SetWindowsHookEx), no privilege elevation, and no background service or startup task is installed unless the user explicitly enables Unattended Standby inside the app.
 4. Every session displays an explicit consent prompt showing the Technician's identity, granular permission toggles (remote control, file transfer, clipboard, terminal), and an always-on-top floating HUD with one-click Pause and Disconnect controls.
 
-DeskBridge Cost & Licensing:
-- DeskBridge is 100% free and open-source across all distributions with no subscriptions, session quotas, or paywalls. Technicians simply link their own free Cloudflare Realtime TURN key (1 TB/month free on Cloudflare) once via 1-click OAuth or a scoped API token to unlock sessions across Windows, macOS, iOS, and Web.
+In-App Purchase & Relay Options (Microsoft Store Consumable Credit Packs):
+- DeskBridge is free to install and use across Direct UDP P2P, BYO Cloudflare TURN (1,000 GB/month free on Cloudflare), and Self-Hosted Owner mode (`OWNER_EMAILS`).
+- For firewall-blocked sessions using the instance operator's metered relay, the MSIX build supports one-time non-renewing 12-month prepaid relay credit packs via native Microsoft Store In-App Purchase (`Windows.Services.Store.StoreContext` Developer-Managed Consumables verified server-side via Microsoft Store Collections B2B APIs). Credits purchased elsewhere on the same signed-in account sync automatically without directing Store users to external checkouts.
 
 How reviewers can test the app:
 1. Launch DeskBridge — it opens directly to the Guest QuickSupport screen (no account required) and the Technician tab (optional Google / Microsoft / Apple sign-in).

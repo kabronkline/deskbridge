@@ -53,6 +53,7 @@ pub enum TechSessionPhase {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
 pub struct TechnicianTurnStatus {
     #[serde(default)]
     pub configured: bool,
@@ -78,6 +79,248 @@ pub struct TechnicianTurnStatus {
     pub last_verified_at: Option<u64>,
     #[serde(default)]
     pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct RelayCreditPack {
+    pub id: String,
+    pub name: String,
+    pub hours: u64,
+    pub seconds: u64,
+    #[serde(default)]
+    pub price_usd_cents: u64,
+    #[serde(default)]
+    pub price_label: String,
+    #[serde(default)]
+    pub badge: Option<String>,
+    #[serde(default)]
+    pub stripe_price_id: Option<String>,
+    #[serde(default)]
+    pub apple_product_id: String,
+    #[serde(default)]
+    pub ms_store_product_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct RelayCreditLotSummary {
+    pub lot_id: String,
+    pub pack_id: String,
+    pub pack_name: String,
+    pub provider: String,
+    #[serde(default)]
+    pub order_id: Option<String>,
+    #[serde(default)]
+    pub invoice_url: Option<String>,
+    #[serde(default)]
+    pub environment: Option<String>,
+    #[serde(default)]
+    pub total_seconds: u64,
+    #[serde(default)]
+    pub remaining_seconds: u64,
+    #[serde(default)]
+    pub reserved_seconds: u64,
+    #[serde(default)]
+    pub available_seconds: u64,
+    #[serde(default)]
+    pub amount_cents: u64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub purchased_at: u64,
+    #[serde(default)]
+    pub expires_at: u64,
+    #[serde(default)]
+    pub revoked_at: Option<u64>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct RelayConstraints {
+    #[serde(default)]
+    pub max_bitrate_bps: u64,
+    #[serde(default)]
+    pub fair_use_bytes_per_minute: u64,
+    #[serde(default)]
+    pub lease_seconds: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct PaymentProvidersInfo {
+    #[serde(default)]
+    pub stripe: bool,
+    #[serde(default)]
+    pub stripe_managed_payments: bool,
+    #[serde(default)]
+    pub apple_iap: bool,
+    #[serde(default)]
+    pub ms_store_iap: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct TechnicianRelayStatus {
+    #[serde(default)]
+    pub is_owner: bool,
+    #[serde(default)]
+    pub preferred_mode: String,
+    #[serde(default)]
+    pub effective_mode: String,
+    #[serde(default)]
+    pub ready: bool,
+    #[serde(default)]
+    pub direct_p2p_free: bool,
+    #[serde(default)]
+    pub credit_seconds_remaining: u64,
+    #[serde(default)]
+    pub credit_seconds_total: u64,
+    #[serde(default)]
+    pub next_expiring_at: Option<u64>,
+    #[serde(default)]
+    pub active_lots: Vec<RelayCreditLotSummary>,
+    #[serde(default)]
+    pub recent_lots: Vec<RelayCreditLotSummary>,
+    #[serde(default)]
+    pub owner_relay_configured: bool,
+    #[serde(default)]
+    pub owner_relay_source: String,
+    #[serde(default)]
+    pub owner_relay_key_id: Option<String>,
+    #[serde(default)]
+    pub relay_constraints: RelayConstraints,
+    #[serde(default)]
+    pub payment_providers: PaymentProvidersInfo,
+    #[serde(default)]
+    pub credit_packs: Vec<RelayCreditPack>,
+    #[serde(default)]
+    pub turn_status: TechnicianTurnStatus,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct OwnerTechnicianSummary {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub is_owner: bool,
+    #[serde(default)]
+    pub preferred_mode: String,
+    #[serde(default)]
+    pub effective_mode: String,
+    #[serde(default)]
+    pub turn_linked: bool,
+    #[serde(default)]
+    pub credit_seconds_remaining: u64,
+    #[serde(default)]
+    pub credit_seconds_granted: u64,
+    #[serde(default)]
+    pub credit_seconds_used: u64,
+    #[serde(default)]
+    pub login_count: u64,
+    #[serde(default)]
+    pub last_seen_at: u64,
+    #[serde(default)]
+    pub last_ip: Option<String>,
+    #[serde(default)]
+    pub latest_consent_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct OwnerExternalIdGuard {
+    #[serde(default)]
+    pub allowed: bool,
+    #[serde(default)]
+    pub month_ym: String,
+    #[serde(default)]
+    pub current_mau: u64,
+    #[serde(default)]
+    pub max_mau: u64,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub paused_until_month: Option<String>,
+    #[serde(default)]
+    pub paused_reason: Option<String>,
+    #[serde(default)]
+    pub paused_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct OwnerCreditLotRecord {
+    pub email: String,
+    pub lot_id: String,
+    pub pack_id: String,
+    pub pack_name: String,
+    pub provider: String,
+    #[serde(default)]
+    pub total_seconds: u64,
+    #[serde(default)]
+    pub remaining_seconds: u64,
+    #[serde(default)]
+    pub available_seconds: u64,
+    #[serde(default)]
+    pub amount_cents: u64,
+    #[serde(default)]
+    pub purchased_at: u64,
+    #[serde(default)]
+    pub expires_at: u64,
+    #[serde(default)]
+    pub revoked_at: Option<u64>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct OwnerOverviewStats {
+    #[serde(default)]
+    pub owner_emails: Vec<String>,
+    #[serde(default)]
+    pub sessions_total: u64,
+    #[serde(default)]
+    pub sessions_active: u64,
+    #[serde(default)]
+    pub devices_total: u64,
+    #[serde(default)]
+    pub devices_online: u64,
+    #[serde(default)]
+    pub technician_count: u64,
+    #[serde(default)]
+    pub owner_relay_configured: bool,
+    #[serde(default)]
+    pub owner_relay_source: String,
+    #[serde(default)]
+    pub owner_relay_key_id: Option<String>,
+    #[serde(default)]
+    pub total_purchased_cents: u64,
+    #[serde(default)]
+    pub total_credit_seconds_granted: u64,
+    #[serde(default)]
+    pub total_credit_seconds_used: u64,
+    #[serde(default)]
+    pub total_credit_seconds_remaining: u64,
+    #[serde(default)]
+    pub external_id_guard: Option<OwnerExternalIdGuard>,
+    #[serde(default)]
+    pub technicians: Vec<OwnerTechnicianSummary>,
+    #[serde(default)]
+    pub recent_lots: Vec<OwnerCreditLotRecord>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -256,6 +499,14 @@ pub struct TechState {
     pub busy_action: bool,
     pub authenticated: bool,
     pub profile: Option<TechnicianProfile>,
+    pub relay_status: Option<TechnicianRelayStatus>,
+    pub relay_busy: bool,
+    pub billing_busy: bool,
+    pub apple_prices: HashMap<String, String>,
+    pub ms_store_prices: HashMap<String, String>,
+    pub owner_stats: Option<OwnerOverviewStats>,
+    pub owner_busy: bool,
+    pub owner_error: Option<String>,
     pub turn_status: Option<TechnicianTurnStatus>,
     pub turn_busy: bool,
     pub turn_accounts: Vec<CloudflareAccountSummary>,
@@ -305,6 +556,7 @@ pub struct TechState {
     pub fps: u32,
     pub input_locked: bool,
     pub remote_cursor: Option<RemoteCursorState>,
+    pub session_relay_remaining_sec: Option<u64>,
     pub active_error: Option<AppError>,
     pub last_notice: Option<String>,
     pub last_notice_is_warning: bool,
@@ -340,6 +592,14 @@ impl Default for TechState {
             busy_action: false,
             authenticated: false,
             profile: None,
+            relay_status: None,
+            relay_busy: false,
+            billing_busy: false,
+            apple_prices: HashMap::new(),
+            ms_store_prices: HashMap::new(),
+            owner_stats: None,
+            owner_busy: false,
+            owner_error: None,
             turn_status: None,
             turn_busy: false,
             turn_accounts: Vec::new(),
@@ -385,6 +645,7 @@ impl Default for TechState {
             fps: 0,
             input_locked: false,
             remote_cursor: None,
+            session_relay_remaining_sec: None,
             active_error: None,
             last_notice: None,
             last_notice_is_warning: false,
@@ -637,6 +898,28 @@ pub enum TechCommand {
     },
     TestTurnKey,
     DisconnectTurnKey,
+    // Relay Mode, Prepaid Credits & Native IAP
+    RefreshRelayStatus,
+    SetRelayMode(String),
+    StartStripePackCheckout(String),
+    PurchaseApplePack(String),
+    RestoreApplePendingPurchases,
+    PurchaseMsStorePack(String),
+    RestoreMsStorePendingPurchases,
+    // Instance Owner Dashboard
+    RefreshOwnerOverview,
+    ConfigureOwnerInstanceTurn {
+        action: String,
+        turn_key_id: Option<String>,
+        turn_api_token: Option<String>,
+    },
+    OwnerGrantCredits {
+        email: String,
+        hours: f64,
+        note: Option<String>,
+    },
+    OwnerRevokeCreditLot(String),
+    OwnerExternalIdGuard(String),
     // Live Viewer AI Co-Pilot, UAC & User Data
     SetAiMode(AiCopilotMode),
     DecideAiApproval {
@@ -723,6 +1006,8 @@ struct AuthMeJson {
     #[serde(default)]
     turn_status: Option<TechnicianTurnStatus>,
     #[serde(default)]
+    relay_status: Option<TechnicianRelayStatus>,
+    #[serde(default)]
     legal: Option<TechLegalInfo>,
 }
 
@@ -741,6 +1026,8 @@ struct ConsoleSnapshotJson {
     devices_online_count: Option<usize>,
     #[serde(default)]
     turn_status: Option<TechnicianTurnStatus>,
+    #[serde(default)]
+    relay_status: Option<TechnicianRelayStatus>,
     #[serde(default)]
     history_policy: Option<TechHistoryPolicy>,
 }
@@ -844,6 +1131,8 @@ struct CreateOrConnectResJson {
     #[serde(default)]
     turn_status: Option<TechnicianTurnStatus>,
     #[serde(default)]
+    relay_status: Option<TechnicianRelayStatus>,
+    #[serde(default)]
     code: Option<String>,
     #[serde(default)]
     error: Option<String>,
@@ -862,6 +1151,43 @@ struct SessionInitSummary {
 struct IceApiJson {
     #[serde(default)]
     ice_servers: Vec<IceServerConfig>,
+    #[serde(default)]
+    turn_escalation_required: bool,
+    #[serde(default)]
+    credit_seconds_remaining: Option<u64>,
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RelayStatusResJson {
+    #[serde(default)]
+    relay_status: Option<TechnicianRelayStatus>,
+    #[serde(default)]
+    lot: Option<RelayCreditLotSummary>,
+    #[serde(default)]
+    created: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StripeCheckoutResJson {
+    #[serde(default)]
+    checkout_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MsStoreTicketsResJson {
+    #[serde(default)]
+    purchase_service_ticket: String,
+    #[serde(default)]
+    collections_service_ticket: String,
+    #[serde(default)]
+    product_ids: Vec<String>,
 }
 
 async fn fetch_mcp_snapshot(ctx: &Arc<TechBackendContext>, client: &reqwest::Client) {
@@ -920,6 +1246,11 @@ async fn fetch_account_snapshot(
         st.loading_account = false;
         st.authenticated = false;
         st.profile = None;
+        st.relay_status = None;
+        st.relay_busy = false;
+        st.billing_busy = false;
+        st.owner_stats = None;
+        st.owner_busy = false;
         st.turn_status = None;
         st.turn_busy = false;
         st.turn_accounts.clear();
@@ -969,6 +1300,7 @@ async fn fetch_account_snapshot(
     let mut next_auth = false;
     let mut next_profile = None;
     let mut next_turn = None;
+    let mut next_relay: Option<TechnicianRelayStatus> = None;
     let mut next_legal = None;
     let mut err_banner = None;
 
@@ -978,6 +1310,7 @@ async fn fetch_account_snapshot(
                 next_auth = me.authenticated;
                 next_profile = me.technician;
                 next_turn = me.turn_status;
+                next_relay = me.relay_status;
                 next_legal = me.legal;
             }
         }
@@ -989,7 +1322,7 @@ async fn fetch_account_snapshot(
         }
     }
 
-    let (sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_turn) =
+    let (sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_turn, console_relay) =
         match console_res {
             Ok(r) if r.status().is_success() => match r.json::<ConsoleSnapshotJson>().await {
                 Ok(c) => {
@@ -1005,11 +1338,12 @@ async fn fetch_account_snapshot(
                         dt,
                         don,
                         c.turn_status,
+                        c.relay_status,
                     )
                 }
-                Err(_) => (Vec::new(), None, None, Vec::new(), 0, 0, None),
+                Err(_) => (Vec::new(), None, None, Vec::new(), 0, 0, None, None),
             },
-            _ => (Vec::new(), None, None, Vec::new(), 0, 0, None),
+            _ => (Vec::new(), None, None, Vec::new(), 0, 0, None, None),
         };
 
     let grants = match grants_res {
@@ -1037,16 +1371,43 @@ async fn fetch_account_snapshot(
         _ => Vec::new(),
     };
 
+    let resolved_relay = console_relay.or(next_relay);
+    let pack_apple_ids: Vec<String> = resolved_relay
+        .as_ref()
+        .map(|r| {
+            r.credit_packs
+                .iter()
+                .map(|p| p.apple_product_id.clone())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let pack_ms_ids: Vec<String> = resolved_relay
+        .as_ref()
+        .map(|r| {
+            r.credit_packs
+                .iter()
+                .filter_map(|p| p.ms_store_product_id.clone())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
     {
         let mut st = ctx.state.lock().expect("tech state lock");
         st.loading_account = false;
         st.authenticated = next_auth;
         st.profile = next_profile;
-        let resolved_turn = console_turn.or(next_turn);
-        if resolved_turn.as_ref().is_some_and(|t| t.configured) {
+        let resolved_turn = console_turn
+            .or(resolved_relay.as_ref().map(|r| r.turn_status.clone()))
+            .or(next_turn);
+        if resolved_relay.as_ref().is_some_and(|r| r.ready)
+            || resolved_turn.as_ref().is_some_and(|t| t.configured)
+        {
             st.turn_requires_setup_banner = false;
             st.turn_accounts.clear();
         }
+        st.relay_status = resolved_relay;
         st.turn_status = resolved_turn;
         st.legal = next_legal;
         st.sessions = sessions;
@@ -1063,6 +1424,114 @@ async fn fetch_account_snapshot(
         }
     }
     ctx.notify_state();
+
+    if crate::autostart::is_mas_sandboxed() && !pack_apple_ids.is_empty() {
+        let ctx_sk = Arc::clone(ctx);
+        let client_sk = client.clone();
+        let tok_sk = tok.clone();
+        let base_sk = base.clone();
+        tokio::spawn(async move {
+            let pids = pack_apple_ids.clone();
+            if let Ok(map_res) =
+                tokio::task::spawn_blocking(move || crate::mas_storekit::fetch_products(&pids)).await
+            {
+                if map_res.ok && !map_res.products.is_empty() {
+                    let mut st = ctx_sk.state.lock().expect("tech state lock");
+                    for (k, v) in map_res.products {
+                        if !v.display_price.is_empty() {
+                            st.apple_prices.insert(k, v.display_price);
+                        }
+                    }
+                    drop(st);
+                    ctx_sk.notify_state();
+                }
+            }
+            let pids_unfin = pack_apple_ids;
+            if let Ok(unfin) = tokio::task::spawn_blocking(move || {
+                crate::mas_storekit::unfinished_transactions(&pids_unfin, false)
+            })
+            .await
+            {
+                if unfin.ok && !unfin.transactions.is_empty() {
+                    sync_apple_transactions_with_server(&ctx_sk, &client_sk, &base_sk, &tok_sk, unfin.transactions)
+                        .await;
+                }
+            }
+        });
+    } else if crate::autostart::is_msix_packaged() && !pack_ms_ids.is_empty() {
+        if let Some(proxy) = ctx.proxy.clone() {
+            let ctx_ms = Arc::clone(ctx);
+            tokio::spawn(async move {
+                if let Ok(Ok(map)) = tokio::task::spawn_blocking(move || {
+                    crate::msix_store::send_ui_request(&proxy, Duration::from_secs(12), |reply| {
+                        crate::msix_store::MsStoreUiRequest::FetchProducts {
+                            product_ids: pack_ms_ids,
+                            reply,
+                        }
+                    })
+                })
+                .await
+                {
+                    if !map.is_empty() {
+                        let mut st = ctx_ms.state.lock().expect("tech state lock");
+                        for (pid, info) in map {
+                            if info.found && !info.display_price.is_empty() {
+                                st.ms_store_prices.insert(pid, info.display_price);
+                            }
+                        }
+                        drop(st);
+                        ctx_ms.notify_state();
+                    }
+                }
+            });
+        }
+    }
+}
+
+async fn sync_apple_transactions_with_server(
+    ctx: &Arc<TechBackendContext>,
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    txs: Vec<crate::mas_storekit::StoreKitUnfinishedTx>,
+) {
+    let mut updated_relay: Option<TechnicianRelayStatus> = None;
+    let mut any_credited = false;
+    for tx in txs {
+        match client
+            .post(format!("{base}/api/billing/apple/verify"))
+            .bearer_auth(token)
+            .json(&serde_json::json!({ "signedTransactionInfo": tx.jws }))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => {
+                if let Ok(parsed) = r.json::<RelayStatusResJson>().await {
+                    if let Some(rs) = parsed.relay_status {
+                        updated_relay = Some(rs);
+                    }
+                    any_credited = true;
+                }
+                let tx_id = tx.transaction_id.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    crate::mas_storekit::finish_transaction(&tx_id);
+                })
+                .await;
+            }
+            _ => {}
+        }
+    }
+    if any_credited || updated_relay.is_some() {
+        let mut st = ctx.state.lock().expect("tech state lock");
+        if let Some(rs) = updated_relay {
+            st.turn_requires_setup_banner = false;
+            st.turn_status = Some(rs.turn_status.clone());
+            st.relay_status = Some(rs);
+        }
+        st.status_banner = Some("Apple App Store relay credits synced to your account.".into());
+        drop(st);
+        ctx.notify_state();
+    }
 }
 
 fn extract_api_error_message(raw: &str) -> String {
@@ -1406,10 +1875,10 @@ pub fn spawn_tech_backend(
                                 }
                             }
                             let is_turn_req = status.as_u16() == 412
-                                || parsed
-                                    .as_ref()
-                                    .and_then(|d| d.code.as_deref())
-                                    == Some("TURN_REQUIRED");
+                                || matches!(
+                                    parsed.as_ref().and_then(|d| d.code.as_deref()),
+                                    Some("RELAY_REQUIRED" | "TURN_REQUIRED")
+                                );
                             let msg = parsed
                                 .as_ref()
                                 .and_then(|d| d.error.clone())
@@ -1418,7 +1887,10 @@ pub fn spawn_tech_backend(
                             st.busy_action = false;
                             if is_turn_req {
                                 st.turn_requires_setup_banner = true;
-                                if let Some(ts) = parsed.and_then(|d| d.turn_status) {
+                                if let Some(rs) = parsed.as_ref().and_then(|d| d.relay_status.clone()) {
+                                    st.turn_status = Some(rs.turn_status.clone());
+                                    st.relay_status = Some(rs);
+                                } else if let Some(ts) = parsed.and_then(|d| d.turn_status) {
                                     st.turn_status = Some(ts);
                                 }
                             }
@@ -1503,10 +1975,10 @@ pub fn spawn_tech_backend(
                                 }
                             }
                             let is_turn_req = status.as_u16() == 412
-                                || parsed
-                                    .as_ref()
-                                    .and_then(|d| d.code.as_deref())
-                                    == Some("TURN_REQUIRED");
+                                || matches!(
+                                    parsed.as_ref().and_then(|d| d.code.as_deref()),
+                                    Some("RELAY_REQUIRED" | "TURN_REQUIRED")
+                                );
                             let msg = parsed
                                 .as_ref()
                                 .and_then(|d| d.error.clone())
@@ -1515,7 +1987,10 @@ pub fn spawn_tech_backend(
                             st.busy_action = false;
                             if is_turn_req {
                                 st.turn_requires_setup_banner = true;
-                                if let Some(ts) = parsed.and_then(|d| d.turn_status) {
+                                if let Some(rs) = parsed.as_ref().and_then(|d| d.relay_status.clone()) {
+                                    st.turn_status = Some(rs.turn_status.clone());
+                                    st.relay_status = Some(rs);
+                                } else if let Some(ts) = parsed.and_then(|d| d.turn_status) {
                                     st.turn_status = Some(ts);
                                 }
                             }
@@ -2507,6 +2982,667 @@ pub fn spawn_tech_backend(
                     ctx.notify_state();
                 }
 
+                TechCommand::RefreshRelayStatus => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").relay_busy = true;
+                    ctx.notify_state();
+                    match client
+                        .get(format!("{base}/api/relay/status"))
+                        .bearer_auth(&cfg.technician_token)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<RelayStatusResJson>().await {
+                                if let Some(rs) = parsed.relay_status {
+                                    let mut st = ctx.state.lock().expect("tech state lock");
+                                    if rs.ready {
+                                        st.turn_requires_setup_banner = false;
+                                    }
+                                    st.turn_status = Some(rs.turn_status.clone());
+                                    st.relay_status = Some(rs);
+                                }
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Network error checking relay status: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").relay_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::SetRelayMode(mode) => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").relay_busy = true;
+                    ctx.notify_state();
+                    match client
+                        .post(format!("{base}/api/relay/mode"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({ "preferredMode": mode }))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<RelayStatusResJson>().await {
+                                if let Some(rs) = parsed.relay_status {
+                                    let mut st = ctx.state.lock().expect("tech state lock");
+                                    if rs.ready {
+                                        st.turn_requires_setup_banner = false;
+                                    }
+                                    st.turn_status = Some(rs.turn_status.clone());
+                                    st.relay_status = Some(rs);
+                                    st.status_banner = Some("Updated relay mode preference.".into());
+                                }
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Failed updating relay mode: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").relay_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::StartStripePackCheckout(pack_id) => {
+                    if crate::autostart::is_mas_sandboxed() || crate::autostart::is_msix_packaged() {
+                        continue;
+                    }
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").billing_busy = true;
+                    ctx.notify_state();
+                    match client
+                        .post(format!("{base}/api/billing/stripe/checkout"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({ "packId": pack_id }))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(parsed) = r.json::<StripeCheckoutResJson>().await {
+                                if let Some(url) = parsed.checkout_url {
+                                    let _ = open::that(url);
+                                    ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                        "Opened Stripe Checkout in your browser. Complete payment, then click Refresh Status here.".into(),
+                                    );
+                                }
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Stripe checkout error: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").billing_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::PurchaseApplePack(pack_id) => {
+                    if !crate::autostart::is_mas_sandboxed() {
+                        continue;
+                    }
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let product_id = {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.billing_busy = true;
+                        st.status_banner = Some("Opening Mac App Store purchase prompt...".into());
+                        st.relay_status
+                            .as_ref()
+                            .and_then(|r| {
+                                r.credit_packs
+                                    .iter()
+                                    .find(|p| p.id == pack_id)
+                                    .map(|p| p.apple_product_id.clone())
+                            })
+                            .unwrap_or_else(|| match pack_id.as_str() {
+                                "pack_30h" => "com.kabronkline.deskbridge.credits.30h".into(),
+                                "pack_100h" => "com.kabronkline.deskbridge.credits.100h".into(),
+                                _ => "com.kabronkline.deskbridge.credits.10h".into(),
+                            })
+                    };
+                    ctx.notify_state();
+
+                    let res = tokio::task::spawn_blocking(move || {
+                        crate::mas_storekit::purchase(&product_id, None)
+                    })
+                    .await;
+
+                    match res {
+                        Ok(pr) if pr.ok => {
+                            if let Some(jws) = pr.jws {
+                                let base = cfg.server_url.trim_end_matches('/');
+                                match client
+                                    .post(format!("{base}/api/billing/apple/verify"))
+                                    .bearer_auth(&cfg.technician_token)
+                                    .json(&serde_json::json!({ "signedTransactionInfo": jws }))
+                                    .send()
+                                    .await
+                                {
+                                    Ok(r) if r.status().is_success() => {
+                                        if let Ok(parsed) = r.json::<RelayStatusResJson>().await {
+                                            let mut st = ctx.state.lock().expect("tech state lock");
+                                            if let Some(rs) = parsed.relay_status {
+                                                st.turn_requires_setup_banner = false;
+                                                st.turn_status = Some(rs.turn_status.clone());
+                                                st.relay_status = Some(rs);
+                                            }
+                                            st.status_banner = Some(
+                                                "Apple App Store 12-month relay credits added!".into(),
+                                            );
+                                        }
+                                        if let Some(tx_id) = pr.transaction_id {
+                                            let _ = tokio::task::spawn_blocking(move || {
+                                                crate::mas_storekit::finish_transaction(&tx_id);
+                                            })
+                                            .await;
+                                        }
+                                    }
+                                    Ok(r) => {
+                                        let txt = r.text().await.unwrap_or_default();
+                                        ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                            format!(
+                                                "Purchase recorded by Apple, server verify pending ({}). Click Restore Pending Purchases to retry.",
+                                                extract_api_error_message(&txt)
+                                            ),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                            format!("Apple verify network error ({e}). Click Restore Pending Purchases to retry."),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Ok(pr) => {
+                            let msg = pr
+                                .error
+                                .or(pr.message)
+                                .unwrap_or_else(|| "Mac App Store purchase did not complete.".into());
+                            ctx.state.lock().expect("tech state lock").status_banner = Some(msg);
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("StoreKit bridge error: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").billing_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::RestoreApplePendingPurchases => {
+                    if !crate::autostart::is_mas_sandboxed() {
+                        continue;
+                    }
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let pids: Vec<String> = {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.billing_busy = true;
+                        st.relay_status
+                            .as_ref()
+                            .map(|r| {
+                                r.credit_packs
+                                    .iter()
+                                    .map(|p| p.apple_product_id.clone())
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_else(|| {
+                                vec![
+                                    "com.kabronkline.deskbridge.credits.10h".into(),
+                                    "com.kabronkline.deskbridge.credits.30h".into(),
+                                    "com.kabronkline.deskbridge.credits.100h".into(),
+                                ]
+                            })
+                    };
+                    ctx.notify_state();
+
+                    let res = tokio::task::spawn_blocking(move || {
+                        crate::mas_storekit::unfinished_transactions(&pids, true)
+                    })
+                    .await;
+                    let base = cfg.server_url.trim_end_matches('/');
+                    match res {
+                        Ok(unfin) if unfin.ok => {
+                            if unfin.transactions.is_empty() {
+                                ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                    "No unfinished Mac App Store consumable purchases pending sync.".into(),
+                                );
+                            } else {
+                                sync_apple_transactions_with_server(
+                                    &ctx,
+                                    &client,
+                                    base,
+                                    &cfg.technician_token,
+                                    unfin.transactions,
+                                )
+                                .await;
+                            }
+                        }
+                        Ok(unfin) => {
+                            ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                unfin.error.unwrap_or_else(|| "Unable to query App Store transactions.".into()),
+                            );
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("StoreKit restore error: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").billing_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::PurchaseMsStorePack(pack_id) => {
+                    if !crate::autostart::is_msix_packaged() {
+                        continue;
+                    }
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let Some(proxy) = ctx.proxy.clone() else {
+                        continue;
+                    };
+                    let (product_id, pub_email) = {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.billing_busy = true;
+                        st.status_banner = Some("Preparing Microsoft Store purchase prompt...".into());
+                        let pid = st.relay_status.as_ref().and_then(|r| {
+                            r.credit_packs
+                                .iter()
+                                .find(|p| p.id == pack_id)
+                                .and_then(|p| p.ms_store_product_id.clone())
+                        });
+                        let email = st.profile.as_ref().map(|p| p.email.clone()).unwrap_or_default();
+                        (pid, email)
+                    };
+                    ctx.notify_state();
+
+                    let Some(product_id) = product_id.filter(|s| !s.trim().is_empty()) else {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.billing_busy = false;
+                        st.status_banner = Some("Microsoft Store credit pack add-on ID not configured on server.".into());
+                        drop(st);
+                        ctx.notify_state();
+                        continue;
+                    };
+
+                    let base = cfg.server_url.trim_end_matches('/');
+                    match client
+                        .get(format!("{base}/api/billing/microsoft/tickets"))
+                        .bearer_auth(&cfg.technician_token)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(tickets) = r.json::<MsStoreTicketsResJson>().await {
+                                let res = tokio::task::spawn_blocking(move || {
+                                    crate::msix_store::send_ui_request(
+                                        &proxy,
+                                        Duration::from_secs(180),
+                                        |reply| crate::msix_store::MsStoreUiRequest::PurchaseAndFetchKeys {
+                                            product_id,
+                                            purchase_ticket: tickets.purchase_service_ticket,
+                                            collections_ticket: tickets.collections_service_ticket,
+                                            publisher_user_id: pub_email,
+                                            reply,
+                                        },
+                                    )
+                                })
+                                .await;
+
+                                match res {
+                                    Ok(Ok(outcome))
+                                        if outcome.status == "purchased"
+                                            || outcome.status == "already_purchased" =>
+                                    {
+                                        if let Some(col_key) = outcome.collections_id_key {
+                                            match client
+                                                .post(format!("{base}/api/billing/microsoft/verify"))
+                                                .bearer_auth(&cfg.technician_token)
+                                                .json(&serde_json::json!({
+                                                    "collectionsIdKey": col_key,
+                                                    "packId": pack_id,
+                                                }))
+                                                .send()
+                                                .await
+                                            {
+                                                Ok(vr) if vr.status().is_success() => {
+                                                    if let Ok(parsed) = vr.json::<RelayStatusResJson>().await {
+                                                        let mut st = ctx.state.lock().expect("tech state lock");
+                                                        if let Some(rs) = parsed.relay_status {
+                                                            st.turn_requires_setup_banner = false;
+                                                            st.turn_status = Some(rs.turn_status.clone());
+                                                            st.relay_status = Some(rs);
+                                                        }
+                                                        st.status_banner = Some(
+                                                            "Microsoft Store 12-month relay credits added & consumed cleanly!".into(),
+                                                        );
+                                                    }
+                                                }
+                                                Ok(vr) => {
+                                                    let txt = vr.text().await.unwrap_or_default();
+                                                    ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                                        extract_api_error_message(&txt),
+                                                    );
+                                                }
+                                                Err(e) => {
+                                                    ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                                        format!("Microsoft Store verify failed ({e}). Click Sync Pending Purchases to retry."),
+                                                    );
+                                                }
+                                            }
+                                        } else {
+                                            ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                                outcome.error.unwrap_or_else(|| "Purchase succeeded, but missing Store collectionsIdKey.".into()),
+                                            );
+                                        }
+                                    }
+                                    Ok(Ok(outcome)) if outcome.status == "cancelled" => {
+                                        ctx.state.lock().expect("tech state lock").status_banner =
+                                            Some("Microsoft Store purchase cancelled.".into());
+                                    }
+                                    Ok(Ok(outcome)) => {
+                                        ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                            outcome.error.unwrap_or_else(|| "Microsoft Store purchase failed.".into()),
+                                        );
+                                    }
+                                    Ok(Err(e)) => {
+                                        ctx.state.lock().expect("tech state lock").status_banner = Some(e);
+                                    }
+                                    Err(e) => {
+                                        ctx.state.lock().expect("tech state lock").status_banner =
+                                            Some(format!("Microsoft Store task failed: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Unable to request Store tickets: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").billing_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::RestoreMsStorePendingPurchases => {
+                    if !crate::autostart::is_msix_packaged() {
+                        continue;
+                    }
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let Some(proxy) = ctx.proxy.clone() else {
+                        continue;
+                    };
+                    let pub_email = ctx
+                        .state
+                        .lock()
+                        .expect("tech state lock")
+                        .profile
+                        .as_ref()
+                        .map(|p| p.email.clone())
+                        .unwrap_or_default();
+                    ctx.state.lock().expect("tech state lock").billing_busy = true;
+                    ctx.notify_state();
+
+                    let base = cfg.server_url.trim_end_matches('/');
+                    if let Ok(r) = client
+                        .get(format!("{base}/api/billing/microsoft/tickets"))
+                        .bearer_auth(&cfg.technician_token)
+                        .send()
+                        .await
+                    {
+                        if let Ok(tickets) = r.json::<MsStoreTicketsResJson>().await {
+                            if let Ok(Ok(keys)) = tokio::task::spawn_blocking(move || {
+                                crate::msix_store::send_ui_request(
+                                    &proxy,
+                                    Duration::from_secs(30),
+                                    |reply| crate::msix_store::MsStoreUiRequest::FetchKeys {
+                                        purchase_ticket: tickets.purchase_service_ticket,
+                                        collections_ticket: tickets.collections_service_ticket,
+                                        publisher_user_id: pub_email,
+                                        reply,
+                                    },
+                                )
+                            })
+                            .await
+                            {
+                                if let Some(col_key) = keys.collections_id_key {
+                                    match client
+                                        .post(format!("{base}/api/billing/microsoft/verify"))
+                                        .bearer_auth(&cfg.technician_token)
+                                        .json(&serde_json::json!({ "collectionsIdKey": col_key }))
+                                        .send()
+                                        .await
+                                    {
+                                        Ok(vr) if vr.status().is_success() => {
+                                            if let Ok(parsed) = vr.json::<RelayStatusResJson>().await {
+                                                let mut st = ctx.state.lock().expect("tech state lock");
+                                                if let Some(rs) = parsed.relay_status {
+                                                    st.turn_requires_setup_banner = false;
+                                                    st.turn_status = Some(rs.turn_status.clone());
+                                                    st.relay_status = Some(rs);
+                                                }
+                                                st.status_banner = Some(
+                                                    "Microsoft Store consumable credits synced cleanly.".into(),
+                                                );
+                                            }
+                                        }
+                                        Ok(vr) => {
+                                            let txt = vr.text().await.unwrap_or_default();
+                                            ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                                extract_api_error_message(&txt),
+                                            );
+                                        }
+                                        Err(e) => {
+                                            ctx.state.lock().expect("tech state lock").status_banner =
+                                                Some(format!("Sync error: {e}"));
+                                        }
+                                    }
+                                } else {
+                                    ctx.state.lock().expect("tech state lock").status_banner = Some(
+                                        keys.error.unwrap_or_else(|| "Unable to obtain Microsoft Store customer key.".into()),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").billing_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::RefreshOwnerOverview => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.owner_busy = true;
+                        st.owner_error = None;
+                    }
+                    ctx.notify_state();
+                    match client
+                        .get(format!("{base}/api/owner/overview"))
+                        .bearer_auth(&cfg.technician_token)
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            if let Ok(ov) = r.json::<OwnerOverviewStats>().await {
+                                ctx.state.lock().expect("tech state lock").owner_stats = Some(ov);
+                            }
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(format!("Owner dashboard request failed: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::ConfigureOwnerInstanceTurn {
+                    action,
+                    turn_key_id,
+                    turn_api_token,
+                } => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").owner_busy = true;
+                    ctx.notify_state();
+                    match client
+                        .post(format!("{base}/api/owner/turn"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({
+                            "action": action,
+                            "turnKeyId": turn_key_id,
+                            "turnApiToken": turn_api_token,
+                        }))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some("Updated Instance Relay TURN configuration.".into());
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshRelayStatus);
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(format!("Failed updating instance TURN: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::OwnerGrantCredits { email, hours, note } => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    ctx.state.lock().expect("tech state lock").owner_busy = true;
+                    ctx.notify_state();
+                    match client
+                        .post(format!("{base}/api/owner/credits/grant"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({
+                            "email": email,
+                            "hours": hours,
+                            "note": note,
+                        }))
+                        .send()
+                        .await
+                    {
+                        Ok(r) if r.status().is_success() => {
+                            ctx.state.lock().expect("tech state lock").status_banner =
+                                Some(format!("Granted {hours}h 12-month relay credits to {email}."));
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                        }
+                        Ok(r) => {
+                            let txt = r.text().await.unwrap_or_default();
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(extract_api_error_message(&txt));
+                        }
+                        Err(e) => {
+                            ctx.state.lock().expect("tech state lock").owner_error =
+                                Some(format!("Grant credits failed: {e}"));
+                        }
+                    }
+                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.notify_state();
+                }
+
+                TechCommand::OwnerRevokeCreditLot(lot_id) => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    let _ = client
+                        .post(format!("{base}/api/owner/credits/revoke"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({ "lotId": lot_id }))
+                        .send()
+                        .await;
+                    let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                }
+
+                TechCommand::OwnerExternalIdGuard(action) => {
+                    let cfg = ctx.store.get();
+                    if cfg.technician_token.trim().is_empty() {
+                        continue;
+                    }
+                    let base = cfg.server_url.trim_end_matches('/');
+                    let _ = client
+                        .post(format!("{base}/api/owner/external-id-guard"))
+                        .bearer_auth(&cfg.technician_token)
+                        .json(&serde_json::json!({ "action": action }))
+                        .send()
+                        .await;
+                    let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                }
+
                 TechCommand::SetAiMode(mode) => {
                     {
                         let mut st = ctx.state.lock().expect("tech state lock");
@@ -2618,6 +3754,8 @@ async fn run_tech_session(
 ) {
     let http = crate::tls::build_http_client(Duration::from_secs(10));
     let mut ice_servers: Vec<IceServerConfig> = Vec::new();
+    let mut turn_escalation_required = false;
+    let mut turn_lease_requested = false;
     if let Ok(resp) = http
         .get(format!("{}/api/ice", server_url.trim_end_matches('/')))
         .bearer_auth(&token)
@@ -2627,6 +3765,7 @@ async fn run_tech_session(
         if resp.status().is_success() {
             if let Ok(data) = resp.json::<IceApiJson>().await {
                 ice_servers = data.ice_servers;
+                turn_escalation_required = data.turn_escalation_required;
             }
         }
     }
@@ -2781,6 +3920,10 @@ async fn run_tech_session(
         let mut auto_resync_attempted = false;
         let mut ping_sent_at: Option<Instant> = None;
         let mut ping_interval = tokio::time::interval(Duration::from_secs(15));
+        let mut lease_interval = tokio::time::interval(Duration::from_secs(240));
+        lease_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let (lease_tx, mut lease_rx) =
+            mpsc::unbounded_channel::<Result<(Vec<IceServerConfig>, Option<u64>, bool), String>>();
         let mut fps_interval = tokio::time::interval(Duration::from_secs(1));
         let mut fps_frames: u32 = 0;
         let mut last_rx_at = tokio::time::Instant::now();
@@ -2823,6 +3966,84 @@ async fn run_tech_session(
                     }
                 }
 
+                _ = lease_interval.tick() => {
+                    if turn_lease_requested && p2p_handle.is_some() {
+                        let http_l = http.clone();
+                        let url_l = format!(
+                            "{}/api/ice?includeTurn=1&code={code}",
+                            server_url.trim_end_matches('/')
+                        );
+                        let tok_l = token.clone();
+                        let ltx = lease_tx.clone();
+                        tokio::spawn(async move {
+                            match http_l.get(url_l).bearer_auth(&tok_l).send().await {
+                                Ok(r) => {
+                                    let status = r.status();
+                                    let parsed = r.json::<IceApiJson>().await.ok();
+                                    if status.is_success() {
+                                        if let Some(d) = parsed {
+                                            let _ = ltx.send(Ok((
+                                                d.ice_servers,
+                                                d.credit_seconds_remaining,
+                                                true,
+                                            )));
+                                        }
+                                    } else if status.as_u16() == 402
+                                        || parsed.as_ref().and_then(|d| d.code.as_deref())
+                                            == Some("RELAY_CREDITS_EXHAUSTED")
+                                    {
+                                        let _ = ltx.send(Err(parsed
+                                            .and_then(|d| d.error)
+                                            .unwrap_or_else(|| {
+                                                "Prepaid metered relay credits exhausted.".into()
+                                            })));
+                                    }
+                                }
+                                Err(_) => {}
+                            }
+                        });
+                    }
+                }
+
+                Some(lease_res) = lease_rx.recv() => {
+                    match lease_res {
+                        Ok((new_servers, rem_sec, is_renewal)) => {
+                            ice_servers = new_servers.clone();
+                            {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                if let Some(r) = rem_sec {
+                                    st.session_relay_remaining_sec = Some(r);
+                                }
+                                if !is_renewal {
+                                    st.last_notice = Some("Direct P2P blocked — escalating via metered TURN relay".into());
+                                    st.last_notice_is_warning = false;
+                                }
+                            }
+                            ctx.notify_state();
+                            if !is_renewal {
+                                if let Ok(j) = serde_json::to_string(&WireMessage::RelayMode {
+                                    active: true,
+                                    transport: "turn".into(),
+                                }) {
+                                    let _ = raw_out_tx.send(j);
+                                }
+                            }
+                            let _ = e2ee_out_tx.send(WireMessage::RtcConfig { ice_servers: new_servers });
+                        }
+                        Err(msg) => {
+                            forced_relay = true;
+                            {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                st.transport_path = TransportPath::CloudflareRelay;
+                                st.last_notice = Some(msg);
+                                st.last_notice_is_warning = true;
+                            }
+                            ctx.notify_state();
+                            let _ = e2ee_out_tx.send(WireMessage::TransportMode { mode: "relay".into() });
+                        }
+                    }
+                }
+
                 _ = ping_interval.tick() => {
                     if last_rx_at.elapsed() > Duration::from_secs(45) {
                         consecutive_failures += 1;
@@ -2843,6 +4064,18 @@ async fn run_tech_session(
                                 st.transport_path = path;
                             }
                             ctx.notify_state();
+                            let (is_relayed, transport_name) = match path {
+                                TransportPath::TurnRelay => (true, "turn"),
+                                _ => (false, "p2p"),
+                            };
+                            if is_relayed || turn_lease_requested {
+                                if let Ok(j) = serde_json::to_string(&WireMessage::RelayMode {
+                                    active: is_relayed,
+                                    transport: transport_name.into(),
+                                }) {
+                                    let _ = raw_out_tx.send(j);
+                                }
+                            }
                             let _ = e2ee_out_tx.send(WireMessage::SpecialAction {
                                 action: "refresh_screen".into(),
                             });
@@ -2905,12 +4138,55 @@ async fn run_tech_session(
                         P2pEvent::LocalOffer(_) => {}
                         P2pEvent::Disconnected { .. } => {
                             p2p_handle = None;
-                            {
-                                let mut st = ctx.state.lock().expect("tech state lock");
-                                st.transport_path = TransportPath::CloudflareRelay;
+                            if turn_escalation_required && !turn_lease_requested && !forced_relay {
+                                turn_lease_requested = true;
+                                let http_l = http.clone();
+                                let url_l = format!(
+                                    "{}/api/ice?includeTurn=1&code={code}",
+                                    server_url.trim_end_matches('/')
+                                );
+                                let tok_l = token.clone();
+                                let ltx = lease_tx.clone();
+                                tokio::spawn(async move {
+                                    match http_l.get(url_l).bearer_auth(&tok_l).send().await {
+                                        Ok(r) => {
+                                            let status = r.status();
+                                            let parsed = r.json::<IceApiJson>().await.ok();
+                                            if status.is_success() {
+                                                if let Some(d) = parsed {
+                                                    let _ = ltx.send(Ok((
+                                                        d.ice_servers,
+                                                        d.credit_seconds_remaining,
+                                                        false,
+                                                    )));
+                                                    return;
+                                                }
+                                            }
+                                            let _ = ltx.send(Err(parsed
+                                                .and_then(|d| d.error)
+                                                .unwrap_or_else(|| {
+                                                    "Unable to lease metered TURN relay credits.".into()
+                                                })));
+                                        }
+                                        Err(e) => {
+                                            let _ = ltx.send(Err(format!("TURN lease failed: {e}")));
+                                        }
+                                    }
+                                });
+                            } else {
+                                {
+                                    let mut st = ctx.state.lock().expect("tech state lock");
+                                    st.transport_path = TransportPath::CloudflareRelay;
+                                }
+                                ctx.notify_state();
+                                let _ = e2ee_out_tx.send(WireMessage::TransportMode { mode: "relay".into() });
+                                if let Ok(j) = serde_json::to_string(&WireMessage::RelayMode {
+                                    active: true,
+                                    transport: "ws".into(),
+                                }) {
+                                    let _ = raw_out_tx.send(j);
+                                }
                             }
-                            ctx.notify_state();
-                            let _ = e2ee_out_tx.send(WireMessage::TransportMode { mode: "relay".into() });
                         }
                     }
                 }
@@ -2955,8 +4231,20 @@ async fn run_tech_session(
                                 }
                                 ctx.notify_state();
                                 let _ = e2ee_out_tx.send(WireMessage::TransportMode { mode: "relay".into() });
+                                if let Ok(j) = serde_json::to_string(&WireMessage::RelayMode {
+                                    active: true,
+                                    transport: "ws".into(),
+                                }) {
+                                    let _ = raw_out_tx.send(j);
+                                }
                             } else {
                                 let _ = e2ee_out_tx.send(WireMessage::TransportMode { mode: "webrtc".into() });
+                                if let Ok(j) = serde_json::to_string(&WireMessage::RelayMode {
+                                    active: false,
+                                    transport: "p2p".into(),
+                                }) {
+                                    let _ = raw_out_tx.send(j);
+                                }
                             }
                         }
                         TechAction::RenegotiateSasOnly => {
@@ -3174,6 +4462,24 @@ async fn run_tech_session(
                             let app_err = classify_server_message(&message);
                             let mut st = ctx.state.lock().expect("tech state lock");
                             st.active_error = Some(app_err);
+                            drop(st);
+                            ctx.notify_state();
+                        }
+                        WireMessage::RelayStatus {
+                            remaining_seconds,
+                            paused,
+                            exhausted,
+                            message,
+                            ..
+                        } => {
+                            let mut st = ctx.state.lock().expect("tech state lock");
+                            st.session_relay_remaining_sec = remaining_seconds;
+                            if exhausted.unwrap_or(false) || paused.unwrap_or(false) {
+                                st.last_notice = Some(message.unwrap_or_else(|| {
+                                    "Metered relay credits exhausted — Direct P2P stays free.".into()
+                                }));
+                                st.last_notice_is_warning = true;
+                            }
                             drop(st);
                             ctx.notify_state();
                         }
@@ -4012,5 +5318,81 @@ mod tests {
         // Patched tile at (5,5) should be predominantly green
         let p_off = (5 * 32 + 5) * 4;
         assert!(buf.rgba[p_off + 1] > 180, "Expected green tile at (5,5), got {:?}", &buf.rgba[p_off..p_off + 4]);
+    }
+
+    #[test]
+    fn parses_metered_relay_status_owner_overview_and_wire_messages() {
+        let rs: TechnicianRelayStatus = serde_json::from_str(
+            r#"{
+              "isOwner": false,
+              "preferredMode": "auto",
+              "effectiveMode": "metered_credits",
+              "ready": true,
+              "directP2pFree": true,
+              "creditSecondsRemaining": 36000,
+              "creditSecondsTotal": 36000,
+              "ownerRelayConfigured": true,
+              "ownerRelaySource": "env_secrets",
+              "relayConstraints": { "maxBitrateBps": 4500000, "fairUseBytesPerMinute": 35000000, "leaseSeconds": 300 },
+              "paymentProviders": { "stripe": true, "stripeManagedPayments": true, "appleIap": true, "msStoreIap": true },
+              "creditPacks": [
+                { "id": "pack_10h", "name": "10 Relay Hours", "hours": 10, "seconds": 36000, "priceUsdCents": 999, "priceLabel": "$9.99", "appleProductId": "com.kabronkline.deskbridge.credits.10h", "msStoreProductId": "9MSPACK10H01" }
+              ],
+              "turnStatus": { "configured": false }
+            }"#,
+        )
+        .expect("relay status");
+        assert!(!rs.is_owner);
+        assert_eq!(rs.effective_mode, "metered_credits");
+        assert_eq!(rs.credit_packs.len(), 1);
+        assert_eq!(rs.credit_packs[0].ms_store_product_id.as_deref(), Some("9MSPACK10H01"));
+
+        let ov: OwnerOverviewStats = serde_json::from_str(
+            r#"{
+              "ownerEmails": ["kabronkline@gmail.com"],
+              "sessionsTotal": 12,
+              "sessionsActive": 2,
+              "devicesTotal": 4,
+              "devicesOnline": 3,
+              "technicianCount": 5,
+              "ownerRelayConfigured": true,
+              "ownerRelaySource": "instance_config",
+              "totalPurchasedCents": 2998,
+              "totalCreditSecondsRemaining": 90000,
+              "technicians": [{ "email": "tech@example.com", "name": "Tech", "effectiveMode": "metered_credits", "creditSecondsRemaining": 36000 }],
+              "recentLots": [{ "email": "tech@example.com", "lotId": "lot-1", "packId": "pack_10h", "packName": "10 Relay Hours", "provider": "stripe", "totalSeconds": 36000, "remainingSeconds": 35700, "availableSeconds": 35700 }]
+            }"#,
+        )
+        .expect("owner overview");
+        assert_eq!(ov.owner_emails, vec!["kabronkline@gmail.com"]);
+        assert_eq!(ov.technicians.len(), 1);
+        assert_eq!(ov.recent_lots.len(), 1);
+
+        let wire_mode = serde_json::to_string(&WireMessage::RelayMode {
+            active: true,
+            transport: "turn".into(),
+        })
+        .unwrap();
+        assert!(wire_mode.contains(r#""type":"relay_mode""#));
+
+        let parsed_status: WireMessage = serde_json::from_str(
+            r#"{"type":"relay_status","active":true,"policy":"owner_metered","usedSeconds":120,"remainingSeconds":35880}"#,
+        )
+        .unwrap();
+        match parsed_status {
+            WireMessage::RelayStatus {
+                active,
+                policy,
+                used_seconds,
+                remaining_seconds,
+                ..
+            } => {
+                assert!(active);
+                assert_eq!(policy, "owner_metered");
+                assert_eq!(used_seconds, 120);
+                assert_eq!(remaining_seconds, Some(35880));
+            }
+            other => panic!("unexpected wire variant: {other:?}"),
+        }
     }
 }

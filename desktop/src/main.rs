@@ -10,6 +10,8 @@ mod hdr;
 mod input;
 mod launch;
 mod legal;
+mod mas_storekit;
+mod msix_store;
 mod overlay;
 mod p2p;
 mod protocol;
@@ -697,6 +699,23 @@ impl ApplicationHandler<AppEvent> for DeskBridgeApp {
             }
             AppEvent::TrayQuit => {
                 self.flush_disconnect_and_exit(event_loop, "Application exited");
+            }
+            AppEvent::MsStoreOp(req) => {
+                #[cfg(target_os = "windows")]
+                let hwnd_raw: isize = {
+                    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    self.main_win
+                        .as_ref()
+                        .and_then(|sw| sw.window.window_handle().ok())
+                        .and_then(|h| match h.as_raw() {
+                            RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                            _ => None,
+                        })
+                        .unwrap_or(0)
+                };
+                #[cfg(not(target_os = "windows"))]
+                let hwnd_raw: isize = 0;
+                crate::msix_store::handle_ui_request(hwnd_raw, req);
             }
         }
     }

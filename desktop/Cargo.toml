@@ -81,6 +81,8 @@ windows-sys = { version = "0.59", features = [
 ] }
 windows = { version = "0.62", features = [
   "Foundation",
+  "Foundation_Collections",
+  "Services_Store",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Devices_Display",
@@ -95,6 +97,7 @@ windows = { version = "0.62", features = [
   "Win32_UI_Accessibility",
   "Win32_System_Com",
 ] }
+windows-collections = "0.3.2"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winresource = "0.1"

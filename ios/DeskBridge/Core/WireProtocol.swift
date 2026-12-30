@@ -630,6 +630,137 @@ public struct TechnicianTurnStatus: Codable, Equatable, Sendable {
     public let lastError: String?
 }
 
+public struct RelayCreditPack: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let hours: Int
+    public let seconds: Int
+    public let priceUsdCents: Int
+    public let priceLabel: String
+    public let badge: String?
+    public let stripePriceId: String?
+    public let appleProductId: String
+    public let msStoreProductId: String?
+}
+
+public struct RelayCreditLotSummary: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { lotId }
+    public let lotId: String
+    public let packId: String
+    public let packName: String
+    public let provider: String
+    public let orderId: String?
+    public let invoiceUrl: String?
+    public let environment: String?
+    public let totalSeconds: Int
+    public let remainingSeconds: Int
+    public let reservedSeconds: Int
+    public let availableSeconds: Int
+    public let amountCents: Int
+    public let currency: String
+    public let purchasedAt: Int64
+    public let expiresAt: Int64
+    public let revokedAt: Int64?
+    public let note: String?
+}
+
+public struct RelayConstraints: Codable, Equatable, Sendable {
+    public let maxBitrateBps: Int
+    public let fairUseBytesPerMinute: Int
+    public let leaseSeconds: Int
+}
+
+public struct PaymentProvidersInfo: Codable, Equatable, Sendable {
+    public let stripe: Bool
+    public let stripeManagedPayments: Bool?
+    public let appleIap: Bool
+    public let msStoreIap: Bool?
+}
+
+public struct TechnicianRelayStatus: Codable, Equatable, Sendable {
+    public let isOwner: Bool
+    public let preferredMode: String
+    public let effectiveMode: String
+    public let ready: Bool
+    public let directP2pFree: Bool?
+    public let creditSecondsRemaining: Int
+    public let creditSecondsTotal: Int
+    public let nextExpiringAt: Int64?
+    public let activeLots: [RelayCreditLotSummary]
+    public let recentLots: [RelayCreditLotSummary]?
+    public let ownerRelayConfigured: Bool
+    public let ownerRelaySource: String
+    public let ownerRelayKeyId: String?
+    public let relayConstraints: RelayConstraints?
+    public let paymentProviders: PaymentProvidersInfo?
+    public let creditPacks: [RelayCreditPack]
+    public let turnStatus: TechnicianTurnStatus
+}
+
+public struct OwnerTechnicianSummary: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { email }
+    public let email: String
+    public let name: String
+    public let isOwner: Bool?
+    public let preferredMode: String
+    public let effectiveMode: String
+    public let turnLinked: Bool
+    public let creditSecondsRemaining: Int
+    public let creditSecondsGranted: Int?
+    public let creditSecondsUsed: Int
+    public let loginCount: Int?
+    public let lastSeenAt: Int64?
+    public let lastIp: String?
+    public let latestConsentVersion: String?
+}
+
+public struct OwnerExternalIdGuard: Codable, Equatable, Sendable {
+    public let allowed: Bool
+    public let monthYm: String
+    public let currentMau: Int
+    public let maxMau: Int
+    public let paused: Bool
+    public let pausedUntilMonth: String?
+    public let pausedReason: String?
+    public let pausedAt: Int64?
+}
+
+public struct OwnerCreditLotRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { lotId }
+    public let email: String
+    public let lotId: String
+    public let packId: String
+    public let packName: String
+    public let provider: String
+    public let totalSeconds: Int
+    public let remainingSeconds: Int
+    public let availableSeconds: Int
+    public let amountCents: Int?
+    public let purchasedAt: Int64
+    public let expiresAt: Int64
+    public let revokedAt: Int64?
+    public let note: String?
+}
+
+public struct OwnerOverviewStats: Codable, Equatable, Sendable {
+    public let ownerEmails: [String]
+    public let sessionsTotal: Int
+    public let sessionsActive: Int
+    public let devicesTotal: Int
+    public let devicesOnline: Int
+    public let technicianCount: Int
+    public let ownerRelayConfigured: Bool
+    public let ownerRelaySource: String
+    public let ownerRelayKeyId: String?
+    public let totalPurchasedCents: Int
+    public let totalCreditSecondsGranted: Int
+    public let totalCreditSecondsUsed: Int
+    public let totalCreditSecondsRemaining: Int
+    public let externalIdGuard: OwnerExternalIdGuard?
+    public let technicians: [OwnerTechnicianSummary]
+    public let recentLots: [OwnerCreditLotRecord]
+}
+
 public struct SessionHistoryPolicy: Codable, Equatable, Sendable {
     public let retentionDays: Int?
     public let maxEndedSessions: Int?
@@ -787,6 +918,16 @@ public enum WireMessage: Codable, Equatable, Sendable {
     case rtcAnswer(sdp: String)
     case rtcIce(candidate: IceCandidatePayload)
     case transportMode(mode: String)
+    case relayMode(active: Bool, transport: String)
+    case relayStatus(
+        active: Bool,
+        policy: String,
+        usedSeconds: Int?,
+        remainingSeconds: Int?,
+        paused: Bool?,
+        exhausted: Bool?,
+        message: String?
+    )
 
     // Display & relay frames
     case displayList(displays: [DisplayInfo], activeDisplayId: String)
@@ -909,7 +1050,7 @@ public enum WireMessage: Codable, Equatable, Sendable {
         // Session
         case status, session, guestInfo, technician, reason, requested, accepted, permissions, paused, locked, recording, code, message
         // Transport
-        case iceServers, sdp, candidate, mode
+        case iceServers, sdp, candidate, mode, transport, policy, usedSeconds, remainingSeconds, exhausted
         // Display / relay
         case displays, activeDisplayId, displayId, preset, maxFps, scale, jpegQuality, x, y, w, h, zoom
         case width, height, nativeWidth, nativeHeight, hdr, mime, data, tiles
@@ -1002,6 +1143,21 @@ public enum WireMessage: Codable, Equatable, Sendable {
             self = .rtcIce(candidate: try c.decode(IceCandidatePayload.self, forKey: .candidate))
         case "transport_mode":
             self = .transportMode(mode: try c.decode(String.self, forKey: .mode))
+        case "relay_mode":
+            self = .relayMode(
+                active: try c.decodeIfPresent(Bool.self, forKey: .active) ?? false,
+                transport: try c.decodeIfPresent(String.self, forKey: .transport) ?? "ws"
+            )
+        case "relay_status":
+            self = .relayStatus(
+                active: try c.decodeIfPresent(Bool.self, forKey: .active) ?? false,
+                policy: try c.decodeIfPresent(String.self, forKey: .policy) ?? "owner_metered",
+                usedSeconds: try c.decodeIfPresent(Int.self, forKey: .usedSeconds),
+                remainingSeconds: try c.decodeIfPresent(Int.self, forKey: .remainingSeconds),
+                paused: try c.decodeIfPresent(Bool.self, forKey: .paused),
+                exhausted: try c.decodeIfPresent(Bool.self, forKey: .exhausted),
+                message: try c.decodeIfPresent(String.self, forKey: .message)
+            )
         case "display_list":
             self = .displayList(
                 displays: try c.decodeIfPresent([DisplayInfo].self, forKey: .displays) ?? [],
@@ -1407,6 +1563,19 @@ public enum WireMessage: Codable, Equatable, Sendable {
         case .transportMode(let mode):
             try c.encode("transport_mode", forKey: .type)
             try c.encode(mode, forKey: .mode)
+        case .relayMode(let active, let transport):
+            try c.encode("relay_mode", forKey: .type)
+            try c.encode(active, forKey: .active)
+            try c.encode(transport, forKey: .transport)
+        case .relayStatus(let active, let policy, let usedSeconds, let remainingSeconds, let paused, let exhausted, let message):
+            try c.encode("relay_status", forKey: .type)
+            try c.encode(active, forKey: .active)
+            try c.encode(policy, forKey: .policy)
+            try c.encodeIfPresent(usedSeconds, forKey: .usedSeconds)
+            try c.encodeIfPresent(remainingSeconds, forKey: .remainingSeconds)
+            try c.encodeIfPresent(paused, forKey: .paused)
+            try c.encodeIfPresent(exhausted, forKey: .exhausted)
+            try c.encodeIfPresent(message, forKey: .message)
         case .displayList(let displays, let activeDisplayId):
             try c.encode("display_list", forKey: .type)
             try c.encode(displays, forKey: .displays)

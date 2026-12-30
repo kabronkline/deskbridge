@@ -8,6 +8,11 @@ public final class TechnicianStore: ObservableObject {
     @Published public var isBusy = false
     @Published public var authenticated = false
     @Published public var profile: TechnicianProfile?
+    @Published public var relayStatus: TechnicianRelayStatus?
+    @Published public var relayBusy = false
+    @Published public var ownerStats: OwnerOverviewStats?
+    @Published public var ownerBusy = false
+    @Published public var ownerError: String?
     @Published public var turnStatus: TechnicianTurnStatus?
     @Published public var turnBusy = false
     @Published public var turnAccounts: [CloudflareAccountSummary] = []
@@ -59,6 +64,7 @@ public final class TechnicianStore: ObservableObject {
     private let api = DeskBridgeAPI()
     private let googleAuth = GoogleAuthService()
     private let settings: AppSettings
+    public let storeKit = StoreKitManager()
     private var pendingAppleNonce: String?
 
     public var currentToken: String? {
@@ -67,6 +73,25 @@ public final class TechnicianStore: ObservableObject {
 
     public init(settings: AppSettings) {
         self.settings = settings
+        self.storeKit.onVerifiedJWS = { [weak self] jws in
+            guard let self, let tok = self.currentToken, !tok.isEmpty else { return false }
+            do {
+                let res = try await self.api.verifyApplePurchase(
+                    baseURL: self.settings.normalizedServerURL,
+                    token: tok,
+                    signedTransactionInfo: jws
+                )
+                if let rs = res.relayStatus {
+                    self.relayStatus = rs
+                    self.turnStatus = rs.turnStatus
+                    if rs.ready { self.turnRequiresSetupBanner = false }
+                }
+                self.statusMessage = "12-month relay credits synced to your account!"
+                return true
+            } catch {
+                return false
+            }
+        }
         if let token = currentToken, !token.isEmpty {
             Task { await refreshAccount() }
         }
@@ -162,6 +187,11 @@ public final class TechnicianStore: ObservableObject {
         KeychainStore.remove(.technicianToken)
         authenticated = false
         profile = nil
+        relayStatus = nil
+        relayBusy = false
+        ownerStats = nil
+        ownerBusy = false
+        ownerError = nil
         turnStatus = nil
         turnBusy = false
         turnAccounts = []
@@ -188,7 +218,14 @@ public final class TechnicianStore: ObservableObject {
             let me = try await api.fetchAuthMe(baseURL: base, token: token)
             authenticated = me.authenticated
             profile = me.technician
-            if let ts = me.turnStatus {
+            if let rs = me.relayStatus {
+                relayStatus = rs
+                turnStatus = rs.turnStatus
+                if rs.ready || rs.turnStatus.configured {
+                    turnRequiresSetupBanner = false
+                    turnAccounts = []
+                }
+            } else if let ts = me.turnStatus {
                 turnStatus = ts
                 if ts.configured {
                     turnRequiresSetupBanner = false
@@ -198,6 +235,23 @@ public final class TechnicianStore: ObservableObject {
             legalStatus = me.legal
             if me.authenticated {
                 await refreshConsole()
+                let pids = relayStatus?.creditPacks.map(\.appleProductId).filter { !$0.isEmpty } ?? StoreKitManager.defaultProductIds
+                await storeKit.loadProducts(productIds: pids)
+                await storeKit.syncUnfinishedTransactions(productIds: pids, syncAppStore: false) { [weak self] jws in
+                    guard let self, let tok = self.currentToken, !tok.isEmpty else {
+                        throw APIError.unauthorized
+                    }
+                    let res = try await self.api.verifyApplePurchase(
+                        baseURL: self.settings.normalizedServerURL,
+                        token: tok,
+                        signedTransactionInfo: jws
+                    )
+                    if let rs = res.relayStatus {
+                        self.relayStatus = rs
+                        self.turnStatus = rs.turnStatus
+                        if rs.ready { self.turnRequiresSetupBanner = false }
+                    }
+                }
                 if me.legal?.accepted == false {
                     showLegalSheet = true
                 }
@@ -220,7 +274,14 @@ public final class TechnicianStore: ObservableObject {
             devices = snap.devices
             devicesTotalCount = snap.devicesTotalCount ?? snap.devices.count
             devicesOnlineCount = snap.devicesOnlineCount ?? snap.devices.filter(\.online).count
-            if let ts = snap.turnStatus {
+            if let rs = snap.relayStatus {
+                relayStatus = rs
+                turnStatus = rs.turnStatus
+                if rs.ready || rs.turnStatus.configured {
+                    turnRequiresSetupBanner = false
+                    turnAccounts = []
+                }
+            } else if let ts = snap.turnStatus {
                 turnStatus = ts
                 if ts.configured {
                     turnRequiresSetupBanner = false
@@ -463,8 +524,176 @@ public final class TechnicianStore: ObservableObject {
             }
             turnAccounts = []
             statusMessage = "Disconnected Cloudflare TURN key from your account."
+            await refreshRelayStatus()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Metered Relay Modes, Apple StoreKit 2 & Owner Dashboard
+
+    public func refreshRelayStatus() async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        relayBusy = true
+        defer { relayBusy = false }
+        do {
+            let res = try await api.fetchRelayStatus(baseURL: settings.normalizedServerURL, token: token)
+            if let rs = res.relayStatus {
+                relayStatus = rs
+                turnStatus = rs.turnStatus
+                if rs.ready { turnRequiresSetupBanner = false }
+                let pids = rs.creditPacks.map(\.appleProductId).filter { !$0.isEmpty }
+                if !pids.isEmpty {
+                    await storeKit.loadProducts(productIds: pids)
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func setRelayPreferenceMode(_ preferredMode: String) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        relayBusy = true
+        errorMessage = nil
+        defer { relayBusy = false }
+        do {
+            let res = try await api.setRelayPreferenceMode(
+                baseURL: settings.normalizedServerURL,
+                token: token,
+                preferredMode: preferredMode
+            )
+            if let rs = res.relayStatus {
+                relayStatus = rs
+                turnStatus = rs.turnStatus
+                if rs.ready { turnRequiresSetupBanner = false }
+                statusMessage = "Updated relay mode preference."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func purchaseApplePack(_ pack: RelayCreditPack) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        await storeKit.purchase(productId: pack.appleProductId) { [weak self] jws in
+            guard let self else { throw APIError.invalidResponse }
+            let res = try await self.api.verifyApplePurchase(
+                baseURL: self.settings.normalizedServerURL,
+                token: token,
+                signedTransactionInfo: jws
+            )
+            if let rs = res.relayStatus {
+                self.relayStatus = rs
+                self.turnStatus = rs.turnStatus
+                if rs.ready { self.turnRequiresSetupBanner = false }
+            }
+        }
+        if let err = storeKit.errorMessage {
+            errorMessage = err
+        } else if let ok = storeKit.statusMessage {
+            statusMessage = ok
+        }
+    }
+
+    public func restorePendingApplePurchases() async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        let pids = relayStatus?.creditPacks.map(\.appleProductId).filter { !$0.isEmpty } ?? StoreKitManager.defaultProductIds
+        await storeKit.syncUnfinishedTransactions(productIds: pids, syncAppStore: true) { [weak self] jws in
+            guard let self else { throw APIError.invalidResponse }
+            let res = try await self.api.verifyApplePurchase(
+                baseURL: self.settings.normalizedServerURL,
+                token: token,
+                signedTransactionInfo: jws
+            )
+            if let rs = res.relayStatus {
+                self.relayStatus = rs
+                self.turnStatus = rs.turnStatus
+                if rs.ready { self.turnRequiresSetupBanner = false }
+            }
+        }
+        if let err = storeKit.errorMessage {
+            errorMessage = err
+        } else if let ok = storeKit.statusMessage {
+            statusMessage = ok
+        }
+    }
+
+    public func refreshOwnerOverview() async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        ownerBusy = true
+        ownerError = nil
+        defer { ownerBusy = false }
+        do {
+            ownerStats = try await api.fetchOwnerOverview(baseURL: settings.normalizedServerURL, token: token)
+        } catch {
+            ownerError = error.localizedDescription
+        }
+    }
+
+    public func configureOwnerInstanceTurn(action: String, turnKeyId: String? = nil, turnApiToken: String? = nil) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        ownerBusy = true
+        ownerError = nil
+        defer { ownerBusy = false }
+        do {
+            try await api.configureOwnerInstanceTurn(
+                baseURL: settings.normalizedServerURL,
+                token: token,
+                action: action,
+                turnKeyId: turnKeyId,
+                turnApiToken: turnApiToken
+            )
+            statusMessage = "Updated Instance Relay TURN configuration."
+            await refreshOwnerOverview()
+            await refreshRelayStatus()
+        } catch {
+            ownerError = error.localizedDescription
+        }
+    }
+
+    public func ownerGrantCredits(email: String, hours: Double, note: String?) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        ownerBusy = true
+        ownerError = nil
+        defer { ownerBusy = false }
+        do {
+            try await api.ownerGrantCredits(
+                baseURL: settings.normalizedServerURL,
+                token: token,
+                email: email,
+                hours: hours,
+                note: note
+            )
+            statusMessage = "Granted \(hours)h 12-month credits to \(email)."
+            await refreshOwnerOverview()
+        } catch {
+            ownerError = error.localizedDescription
+        }
+    }
+
+    public func ownerRevokeCreditLot(lotId: String) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        ownerBusy = true
+        defer { ownerBusy = false }
+        do {
+            try await api.ownerRevokeCreditLot(baseURL: settings.normalizedServerURL, token: token, lotId: lotId)
+            statusMessage = "Revoked credit lot."
+            await refreshOwnerOverview()
+        } catch {
+            ownerError = error.localizedDescription
+        }
+    }
+
+    public func ownerExternalIdGuard(action: String) async {
+        guard let token = currentToken, !token.isEmpty else { return }
+        ownerBusy = true
+        defer { ownerBusy = false }
+        do {
+            try await api.ownerExternalIdGuard(baseURL: settings.normalizedServerURL, token: token, action: action)
+            await refreshOwnerOverview()
+        } catch {
+            ownerError = error.localizedDescription
         }
     }
 
@@ -531,8 +760,9 @@ public final class TechnicianStore: ObservableObject {
             }
         } catch APIError.legalConsentRequired {
             showLegalSheet = true
-        } catch APIError.turnRequired(let msg, let ts) {
-            if let ts { turnStatus = ts }
+        } catch APIError.turnRequired(let msg, let ts, let rs) {
+            if let rs { relayStatus = rs; turnStatus = rs.turnStatus }
+            else if let ts { turnStatus = ts }
             turnRequiresSetupBanner = true
             errorMessage = msg
         } catch {
@@ -592,8 +822,9 @@ public final class TechnicianStore: ObservableObject {
             await refreshConsole()
         } catch APIError.legalConsentRequired {
             showLegalSheet = true
-        } catch APIError.turnRequired(let msg, let ts) {
-            if let ts { turnStatus = ts }
+        } catch APIError.turnRequired(let msg, let ts, let rs) {
+            if let rs { relayStatus = rs; turnStatus = rs.turnStatus }
+            else if let ts { turnStatus = ts }
             turnRequiresSetupBanner = true
             errorMessage = msg
         } catch {

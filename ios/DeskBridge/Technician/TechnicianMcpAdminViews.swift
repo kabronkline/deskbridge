@@ -202,3 +202,166 @@ public struct TechAiMcpTab: View {
         }
     }
 }
+
+public struct TechOwnerTab: View {
+    @ObservedObject var store: TechnicianStore
+    @State private var instKeyId = ""
+    @State private var instApiToken = ""
+    @State private var grantEmail = ""
+    @State private var grantHours = "10"
+    @State private var grantNote = ""
+
+    private func formatDuration(_ sec: Int) -> String {
+        let s = max(0, sec)
+        if s == 0 { return "0m" }
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h" }
+        if m > 0 { return "\(m)m" }
+        return "\(s)s"
+    }
+
+    public var body: some View {
+        NavigationStack {
+            List {
+                if let err = store.ownerError {
+                    Section {
+                        Text(err).font(.caption).foregroundColor(DBTheme.danger)
+                    }
+                }
+                if let msg = store.statusMessage {
+                    Section {
+                        Text(msg).font(.caption).foregroundColor(DBTheme.emerald)
+                    }
+                }
+
+                if let ov = store.ownerStats {
+                    Section("Overview") {
+                        LabeledContent("Sessions", value: "\(ov.sessionsActive) active / \(ov.sessionsTotal) total")
+                        LabeledContent("Devices", value: "\(ov.devicesOnline) online / \(ov.devicesTotal) total")
+                        LabeledContent("Technicians", value: "\(ov.technicianCount)")
+                        LabeledContent("Purchased Total", value: String(format: "$%.2f", Double(ov.totalPurchasedCents) / 100.0))
+                        LabeledContent("Credits Remaining", value: formatDuration(ov.totalCreditSecondsRemaining))
+                        LabeledContent("Credits Used", value: formatDuration(ov.totalCreditSecondsUsed))
+                    }
+
+                    Section("Instance Shared Cloudflare TURN") {
+                        LabeledContent("Source", value: ov.ownerRelaySource)
+                        if let kid = ov.ownerRelayKeyId, !kid.isEmpty {
+                            LabeledContent("TURN Key ID", value: kid).font(.caption.monospaced())
+                        }
+                        Button("Use My Personal TURN Key") {
+                            Task { await store.configureOwnerInstanceTurn(action: "use_my_turn") }
+                        }
+                        .disabled(store.ownerBusy)
+                        TextField("Instance TURN Key ID", text: $instKeyId)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        SecureField("Instance TURN API Token", text: $instApiToken)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Save Instance TURN Key") {
+                            let k = instKeyId; let t = instApiToken
+                            instKeyId = ""; instApiToken = ""
+                            Task { await store.configureOwnerInstanceTurn(action: "manual", turnKeyId: k, turnApiToken: t) }
+                        }
+                        .disabled(store.ownerBusy || instKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || instApiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Clear Stored Instance TURN", role: .destructive) {
+                            Task { await store.configureOwnerInstanceTurn(action: "clear") }
+                        }
+                        .disabled(store.ownerBusy)
+                    }
+
+                    Section("Grant 12-Month Promotional Credits") {
+                        TextField("Technician Email", text: $grantEmail)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.emailAddress)
+                            .autocorrectionDisabled()
+                        TextField("Hours (e.g. 10)", text: $grantHours)
+                            .keyboardType(.decimalPad)
+                        TextField("Optional Note", text: $grantNote)
+                        Button("Grant Credits") {
+                            let em = grantEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let hrs = Double(grantHours.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+                            let n = grantNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                            grantEmail = ""; grantNote = ""
+                            Task { await store.ownerGrantCredits(email: em, hours: hrs, note: n.isEmpty ? nil : n) }
+                        }
+                        .disabled(store.ownerBusy || grantEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (Double(grantHours) ?? 0) <= 0)
+                    }
+
+                    if let guardInfo = ov.externalIdGuard {
+                        Section("Entra External ID MAU Guard (\(guardInfo.monthYm))") {
+                            LabeledContent("Monthly Active Users", value: "\(guardInfo.currentMau) / \(guardInfo.maxMau)")
+                            LabeledContent("Status", value: guardInfo.paused ? "Paused" : "Active")
+                                .foregroundColor(guardInfo.paused ? DBTheme.amber : DBTheme.emerald)
+                            Button(guardInfo.paused ? "Reset Guard" : "Trip Pause") {
+                                Task { await store.ownerExternalIdGuard(action: guardInfo.paused ? "reset" : "trip") }
+                            }
+                            .disabled(store.ownerBusy)
+                        }
+                    }
+
+                    if !ov.recentLots.isEmpty {
+                        Section("Recent Credit Lots") {
+                            ForEach(ov.recentLots.prefix(15)) { lot in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(lot.email) · \(lot.packName)").font(.caption.bold())
+                                        Text("\(lot.provider) · \(formatDuration(lot.availableSeconds)) rem")
+                                            .font(.caption2).foregroundColor(DBTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    if lot.revokedAt == nil && lot.remainingSeconds > 0 {
+                                        Button("Revoke", role: .destructive) {
+                                            Task { await store.ownerRevokeCreditLot(lotId: lot.lotId) }
+                                        }
+                                        .font(.caption)
+                                    } else if lot.revokedAt != nil {
+                                        Text("Revoked").font(.caption2).foregroundColor(DBTheme.danger)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !ov.technicians.isEmpty {
+                        Section("Technicians (\(ov.technicians.count))") {
+                            ForEach(ov.technicians.prefix(20)) { t in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.email).font(.caption.bold())
+                                    Text("Mode: \(t.effectiveMode) · Bal: \(formatDuration(t.creditSecondsRemaining)) · Used: \(formatDuration(t.creditSecondsUsed))")
+                                        .font(.caption2).foregroundColor(DBTheme.textSecondary)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section {
+                        Button(store.ownerBusy ? "Loading Overview..." : "Load Owner Dashboard") {
+                            Task { await store.refreshOwnerOverview() }
+                        }
+                        .disabled(store.ownerBusy)
+                    }
+                }
+            }
+            .navigationTitle("Owner Dashboard")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await store.refreshOwnerOverview() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(store.ownerBusy)
+                }
+            }
+            .task {
+                if store.ownerStats == nil {
+                    await store.refreshOwnerOverview()
+                }
+            }
+        }
+    }
+}

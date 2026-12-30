@@ -1085,6 +1085,7 @@ dependencies = [
  "webpki-roots",
  "whoami",
  "windows 0.62.2",
+ "windows-collections",
  "windows-sys 0.59.0",
  "winit",
  "winresource",

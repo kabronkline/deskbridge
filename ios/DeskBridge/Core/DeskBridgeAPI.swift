@@ -11,6 +11,7 @@ public struct AuthMeResponse: Codable, Sendable {
     public let authenticated: Bool
     public let technician: TechnicianProfile?
     public let turnStatus: TechnicianTurnStatus?
+    public let relayStatus: TechnicianRelayStatus?
     public let legal: LegalConsentStatus?
     public let authProviders: AuthProvidersInfo?
 }
@@ -29,7 +30,22 @@ public struct ConsoleSnapshotResponse: Codable, Sendable {
     public let devicesTotalCount: Int?
     public let devicesOnlineCount: Int?
     public let turnStatus: TechnicianTurnStatus?
+    public let relayStatus: TechnicianRelayStatus?
     public let historyPolicy: SessionHistoryPolicy?
+}
+
+public struct RelayStatusResponse: Codable, Sendable {
+    public let ok: Bool?
+    public let created: Bool?
+    public let lot: RelayCreditLotSummary?
+    public let relayStatus: TechnicianRelayStatus?
+}
+
+public struct IceServersResponse: Codable, Sendable {
+    public let iceServers: [IceServerConfig]
+    public let mode: String?
+    public let turnEscalationRequired: Bool?
+    public let creditSecondsRemaining: Int?
 }
 
 public struct CreateSessionResponse: Codable, Sendable {
@@ -84,13 +100,14 @@ private struct ServerErrorBody: Codable {
     let code: String?
     let legalVersion: String?
     let turnStatus: TechnicianTurnStatus?
+    let relayStatus: TechnicianRelayStatus?
 }
 
 public enum APIError: Error, LocalizedError, Equatable {
     case invalidURL
     case unauthorized
     case legalConsentRequired(message: String, version: String?)
-    case turnRequired(message: String, turnStatus: TechnicianTurnStatus?)
+    case turnRequired(message: String, turnStatus: TechnicianTurnStatus?, relayStatus: TechnicianRelayStatus?)
     case serverError(status: Int, message: String)
     case invalidResponse
 
@@ -102,7 +119,7 @@ public enum APIError: Error, LocalizedError, Equatable {
             return "Your Technician sign-in expired. Please sign in again."
         case .legalConsentRequired(let message, _):
             return message
-        case .turnRequired(let message, _):
+        case .turnRequired(let message, _, _):
             return message
         case .serverError(let status, let message):
             return message.isEmpty ? "Server returned HTTP \(status)." : message
@@ -181,10 +198,11 @@ public final class DeskBridgeAPI: Sendable {
                 version: body?.legalVersion
             )
         }
-        if status == 412 || body?.code == "TURN_REQUIRED" {
+        if status == 412 || body?.code == "RELAY_REQUIRED" || body?.code == "TURN_REQUIRED" {
             return .turnRequired(
-                message: msg.isEmpty ? "Connect your free Cloudflare TURN key in Account Settings before starting sessions." : msg,
-                turnStatus: body?.turnStatus
+                message: msg.isEmpty ? "Configure a relay option in Relay & Account before starting sessions." : msg,
+                turnStatus: body?.turnStatus ?? body?.relayStatus?.turnStatus,
+                relayStatus: body?.relayStatus
             )
         }
         return .serverError(status: status, message: msg)
@@ -521,5 +539,89 @@ public final class DeskBridgeAPI: Sendable {
     public func disconnectTurnKey(baseURL: String, token: String) async throws -> TurnStatusResponse {
         let req = try makeRequest(baseURL: baseURL, path: "/api/turn/cloudflare", method: "DELETE", token: token)
         return try await perform(req, as: TurnStatusResponse.self)
+    }
+
+    // MARK: - Metered Relay Modes, Apple StoreKit 2 & Owner Dashboard
+
+    public func fetchRelayStatus(baseURL: String, token: String) async throws -> RelayStatusResponse {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/relay/status", token: token)
+        return try await perform(req, as: RelayStatusResponse.self)
+    }
+
+    public func setRelayPreferenceMode(baseURL: String, token: String, preferredMode: String) async throws -> RelayStatusResponse {
+        let body = try encoder.encode(["preferredMode": preferredMode])
+        let req = try makeRequest(baseURL: baseURL, path: "/api/relay/mode", method: "POST", token: token, body: body)
+        return try await perform(req, as: RelayStatusResponse.self)
+    }
+
+    public func verifyApplePurchase(baseURL: String, token: String, signedTransactionInfo: String) async throws -> RelayStatusResponse {
+        let body = try encoder.encode(["signedTransactionInfo": signedTransactionInfo])
+        let req = try makeRequest(baseURL: baseURL, path: "/api/billing/apple/verify", method: "POST", token: token, body: body)
+        return try await perform(req, as: RelayStatusResponse.self)
+    }
+
+    public func fetchIceServers(baseURL: String, token: String, includeTurn: Bool = false, code: String? = nil) async throws -> IceServersResponse {
+        var items: [URLQueryItem] = []
+        if includeTurn { items.append(URLQueryItem(name: "includeTurn", value: "1")) }
+        if let code, !code.isEmpty { items.append(URLQueryItem(name: "code", value: code)) }
+        let req = try makeRequest(baseURL: baseURL, path: "/api/ice", token: token, queryItems: items)
+        return try await perform(req, as: IceServersResponse.self)
+    }
+
+    public func fetchOwnerOverview(baseURL: String, token: String) async throws -> OwnerOverviewStats {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/overview", token: token)
+        return try await perform(req, as: OwnerOverviewStats.self)
+    }
+
+    public func configureOwnerInstanceTurn(
+        baseURL: String,
+        token: String,
+        action: String,
+        turnKeyId: String? = nil,
+        turnApiToken: String? = nil
+    ) async throws {
+        struct Payload: Encodable {
+            let action: String
+            let turnKeyId: String?
+            let turnApiToken: String?
+        }
+        let body = try encoder.encode(Payload(action: action, turnKeyId: turnKeyId, turnApiToken: turnApiToken))
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/turn", method: "POST", token: token, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+        }
+    }
+
+    public func ownerGrantCredits(baseURL: String, token: String, email: String, hours: Double, note: String?) async throws {
+        struct Payload: Encodable {
+            let email: String
+            let hours: Double
+            let note: String?
+        }
+        let body = try encoder.encode(Payload(email: email, hours: hours, note: note))
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/credits/grant", method: "POST", token: token, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+        }
+    }
+
+    public func ownerRevokeCreditLot(baseURL: String, token: String, lotId: String) async throws {
+        let body = try encoder.encode(["lotId": lotId])
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/credits/revoke", method: "POST", token: token, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+        }
+    }
+
+    public func ownerExternalIdGuard(baseURL: String, token: String, action: String) async throws {
+        let body = try encoder.encode(["action": action])
+        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/external-id-guard", method: "POST", token: token, body: body)
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
+        }
     }
 }

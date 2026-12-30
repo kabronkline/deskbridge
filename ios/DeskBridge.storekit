@@ -1,0 +1,62 @@
+{
+  "identifier" : "E4A1B2C3",
+  "nonRenewingSubscriptions" : [],
+  "products" : [
+    {
+      "displayPrice" : "9.99",
+      "familyShareable" : false,
+      "internalID" : "DB_CREDITS_10H",
+      "localizations" : [
+        {
+          "description" : "10 prepaid relay hours (non-renewing, valid 12 months from purchase).",
+          "displayName" : "10 Relay Hours",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.kabronkline.deskbridge.credits.10h",
+      "referenceName" : "DeskBridge 10 Relay Hours",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "19.99",
+      "familyShareable" : false,
+      "internalID" : "DB_CREDITS_30H",
+      "localizations" : [
+        {
+          "description" : "30 prepaid relay hours (non-renewing, valid 12 months from purchase).",
+          "displayName" : "30 Relay Hours",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.kabronkline.deskbridge.credits.30h",
+      "referenceName" : "DeskBridge 30 Relay Hours",
+      "type" : "Consumable"
+    },
+    {
+      "displayPrice" : "49.99",
+      "familyShareable" : false,
+      "internalID" : "DB_CREDITS_100H",
+      "localizations" : [
+        {
+          "description" : "100 prepaid relay hours (non-renewing, valid 12 months from purchase).",
+          "displayName" : "100 Relay Hours",
+          "locale" : "en_US"
+        }
+      ],
+      "productID" : "com.kabronkline.deskbridge.credits.100h",
+      "referenceName" : "DeskBridge 100 Relay Hours",
+      "type" : "Consumable"
+    }
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6740000000",
+    "_developerTeamID" : "7T43UAX458",
+    "_locale" : "en_US",
+    "_storefront" : "USA"
+  },
+  "subscriptionGroups" : [],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

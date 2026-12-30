@@ -330,6 +330,25 @@ pub enum WireMessage {
     #[serde(rename = "transport_mode", rename_all = "camelCase")]
     TransportMode { mode: String },
 
+    #[serde(rename = "relay_mode", rename_all = "camelCase")]
+    RelayMode { active: bool, transport: String },
+
+    #[serde(rename = "relay_status", rename_all = "camelCase")]
+    RelayStatus {
+        active: bool,
+        policy: String,
+        #[serde(default)]
+        used_seconds: u64,
+        #[serde(default)]
+        remaining_seconds: Option<u64>,
+        #[serde(default)]
+        paused: Option<bool>,
+        #[serde(default)]
+        exhausted: Option<bool>,
+        #[serde(default)]
+        message: Option<String>,
+    },
+
     // Display & Relay video
     #[serde(rename = "display_list", rename_all = "camelCase")]
     DisplayList {

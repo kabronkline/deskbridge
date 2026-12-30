@@ -244,14 +244,15 @@ public struct TechnicianWorkspaceView: View {
     @Environment(\.horizontalSizeClass) private var hSize
 
     enum Tab: String, CaseIterable, Identifiable {
-        case sessions, devices, aiMcp, account
+        case sessions, devices, aiMcp, account, owner
         var id: String { rawValue }
         var label: String {
             switch self {
             case .sessions: return "Sessions"
             case .devices: return "Devices"
             case .aiMcp: return "AI & MCP"
-            case .account: return "TURN & Account"
+            case .account: return "Relay & Account"
+            case .owner: return "Owner"
             }
         }
         var icon: String {
@@ -260,12 +261,17 @@ public struct TechnicianWorkspaceView: View {
             case .devices: return "desktopcomputer"
             case .aiMcp: return "sparkles"
             case .account: return "person.crop.circle"
+            case .owner: return "crown.fill"
             }
         }
     }
 
     private var visibleTabs: [Tab] {
-        Tab.allCases
+        var tabs: [Tab] = [.sessions, .devices, .aiMcp, .account]
+        if store.relayStatus?.isOwner == true {
+            tabs.append(.owner)
+        }
+        return tabs
     }
 
     @State private var selectedTab: Tab? = .sessions
@@ -300,6 +306,7 @@ public struct TechnicianWorkspaceView: View {
         case .devices: TechDevicesTab(store: store)
         case .aiMcp: TechAiMcpTab(store: store, settings: settings)
         case .account: TechAccountTab(store: store, settings: settings)
+        case .owner: TechOwnerTab(store: store)
         }
     }
 }
@@ -325,16 +332,17 @@ private struct TechSessionsTab: View {
                         banner(err, color: DBTheme.danger)
                     }
 
-                    if store.turnStatus?.configured != true || store.turnRequiresSetupBanner {
+                    let relayReady = store.relayStatus?.ready ?? (store.turnStatus?.configured == true)
+                    if !relayReady || store.turnRequiresSetupBanner {
                         DBCard {
                             VStack(alignment: .leading, spacing: 8) {
-                                Label("Cloudflare TURN Setup Required", systemImage: "cloud.fill")
+                                Label("Relay Setup Required", systemImage: "cloud.fill")
                                     .font(.headline)
                                     .foregroundColor(DBTheme.amber)
-                                Text("DeskBridge is free & open source. Connect your own free Cloudflare Realtime TURN key (1-click OAuth or Scoped API Token) in TURN & Account before starting sessions.")
+                                Text("Direct UDP P2P is always free. Configure 12-Month Metered Relay Credits or connect your own free Cloudflare Realtime TURN key in Relay & Account before starting sessions.")
                                     .font(.caption)
                                     .foregroundColor(DBTheme.textSecondary)
-                                Button("Open Cloudflare TURN Setup") {
+                                Button("Open Relay & Credits Setup") {
                                     onOpenTurnSetup()
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -701,6 +709,17 @@ private struct TechAccountTab: View {
         }
     }
 
+    private func formatRelayDuration(_ sec: Int) -> String {
+        let s = max(0, sec)
+        if s == 0 { return "0m" }
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        if h > 0 && m > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h" }
+        if m > 0 { return "\(m)m" }
+        return "\(s)s"
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -726,7 +745,112 @@ private struct TechAccountTab: View {
                     }
                 }
 
-                Section("Cloudflare Realtime TURN Relay") {
+                Section("NAT Relay Mode & 12-Month Metered Credits") {
+                    if let rs = store.relayStatus {
+                        LabeledContent("Direct UDP P2P", value: "Always Free")
+                            .foregroundColor(DBTheme.emerald)
+                        LabeledContent("Prepaid Balance", value: formatRelayDuration(rs.creditSecondsRemaining))
+                            .foregroundColor(rs.creditSecondsRemaining > 0 ? DBTheme.emerald : DBTheme.textSecondary)
+                        if rs.isOwner {
+                            LabeledContent("Owner Role", value: "Free Instance Relay Enabled")
+                                .foregroundColor(DBTheme.amber)
+                        }
+                        Picker(
+                            "Relay Preference",
+                            selection: Binding(
+                                get: { rs.preferredMode },
+                                set: { next in
+                                    Task { await store.setRelayPreferenceMode(next) }
+                                }
+                            )
+                        ) {
+                            Text("Auto (Smart)").tag("auto")
+                            Text("Option 1: Metered Credits").tag("metered_credits")
+                            Text("Option 2: BYO Cloudflare TURN").tag("byo_turn")
+                            if rs.isOwner {
+                                Text("Option 3: Owner Free").tag("owner_free")
+                            }
+                        }
+                        .disabled(store.relayBusy)
+
+                        Text("Credits are only deducted while relaying via TURN or Edge WebSocket fallback (never for direct P2P). Unused credits expire 12 months from purchase and never auto-renew.")
+                            .font(.caption2)
+                            .foregroundColor(DBTheme.textSecondary)
+
+                        ForEach(rs.creditPacks) { pack in
+                            let priceDisplay = store.storeKit.productsById[pack.appleProductId]?.displayPrice ?? pack.priceLabel
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(pack.name).font(.subheadline.weight(.semibold))
+                                        if let badgeText = pack.badge, !badgeText.isEmpty {
+                                            Text(badgeText)
+                                                .font(.caption2.bold())
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(DBTheme.amber.opacity(0.2))
+                                                .foregroundColor(DBTheme.amber)
+                                                .clipShape(Capsule())
+                                        }
+                                    }
+                                    Text("\(priceDisplay) · Non-renewing (12-month expiry)")
+                                        .font(.caption)
+                                        .foregroundColor(DBTheme.accent)
+                                }
+                                Spacer()
+                                Button("Purchase") {
+                                    Task { await store.purchaseApplePack(pack) }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(DBTheme.emerald)
+                                .disabled(store.storeKit.isPurchasing)
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Button("Restore Pending Apple Purchases") {
+                            Task { await store.restorePendingApplePurchases() }
+                        }
+                        .disabled(store.storeKit.isPurchasing)
+
+                        Button("Refresh Relay Status") {
+                            Task { await store.refreshRelayStatus() }
+                        }
+                        .disabled(store.relayBusy)
+
+                        if !rs.activeLots.isEmpty {
+                            DisclosureGroup("Active Credit Lots (\(rs.activeLots.count))") {
+                                ForEach(rs.activeLots) { lot in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(lot.packName).font(.caption.bold())
+                                            Text("\(lot.provider) · \(formatRelayDuration(lot.availableSeconds)) / \(formatRelayDuration(lot.totalSeconds)) left")
+                                                .font(.caption2)
+                                                .foregroundColor(DBTheme.textSecondary)
+                                        }
+                                        Spacer()
+                                        Text(Date(timeIntervalSince1970: Double(lot.expiresAt) / 1000.0), style: .date)
+                                            .font(.caption2)
+                                            .foregroundColor(DBTheme.textSecondary)
+                                    }
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 16) {
+                            Link("Terms of Use", destination: URL(string: "https://support.kabronkline.com/terms")!)
+                                .font(.caption)
+                            Link("Privacy Policy", destination: URL(string: "https://support.kabronkline.com/privacy")!)
+                                .font(.caption)
+                        }
+                    } else {
+                        Button("Load Relay & Credit Packs") {
+                            Task { await store.refreshRelayStatus() }
+                        }
+                    }
+                }
+
+                Section("Option 2: BYO Cloudflare Realtime TURN Relay") {
                     if let t = store.turnStatus {
                         LabeledContent("Status", value: t.configured ? "Connected (\(turnSourceLabel(t.source)))" : "Setup Required")
                             .foregroundColor(t.configured ? DBTheme.emerald : DBTheme.amber)
@@ -870,8 +994,11 @@ private struct TechAccountTab: View {
                     }
                 }
             }
-            .navigationTitle("TURN & Account")
+            .navigationTitle("Relay & Account")
             .task {
+                if store.relayStatus == nil {
+                    await store.refreshRelayStatus()
+                }
                 if store.turnStatus == nil {
                     await store.refreshTurnStatus()
                 }
@@ -978,8 +1105,8 @@ public struct LegalConsentSheet: View {
                         summaryRow(
                             icon: "sparkles",
                             color: DBTheme.accentStrong,
-                            heading: "Free, open-source software.",
-                            detail: "Provided as-is without fees. Technicians link their own free Cloudflare TURN key for relay fallback. Basic routing metadata is kept to run signaling."
+                            heading: "Free P2P & BYO TURN; optional prepaid relay.",
+                            detail: "Direct UDP P2P and self-hosted Owner mode are free. Optionally link your own Cloudflare TURN key or buy non-renewing 12-month metered relay credits."
                         )
                     }
 

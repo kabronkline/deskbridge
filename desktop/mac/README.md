@@ -6,7 +6,7 @@ This directory contains the entitlements and documentation for publishing the Pu
 
 | Capability | Mac App Store (Sandboxed) | Direct Download (Developer ID `.dmg`) |
 | --- | --- | --- |
-| Technician Console (all tabs, live viewer, E2EE, BYO Cloudflare TURN, AI/MCP bridge) | Full | Full |
+| Technician Console (all tabs, live viewer, E2EE, 3 Relay Options, StoreKit 2 prepaid credits, BYO Cloudflare TURN, Owner tab, AI/MCP bridge) | Full (Apple StoreKit 2 Consumables + BYO TURN; zero external checkout links) | Full (Stripe Checkout + BYO TURN) |
 | Guest Screen Sharing (view, annotations, chat, file transfer) | Full (Screen Recording permission) | Full |
 | Guest Unattended Remote Mouse/Keyboard Injection (`CGEventPost`) | Restricted by macOS App Sandbox | Full (Accessibility permission) |
 | Start at Login (`~/Library/LaunchAgents`) | Disabled (App Sandbox) | Supported |

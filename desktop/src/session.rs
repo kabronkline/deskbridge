@@ -65,6 +65,7 @@ pub enum AppEvent {
     TrayOpen,
     TraySettings,
     TrayQuit,
+    MsStoreOp(crate::msix_store::MsStoreUiRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1715,6 +1716,9 @@ async fn handle_decrypted_wire_msg(
             }
         }
         WireMessage::RtcConfig { ice_servers: servers } => {
+            if *ice_servers != servers && !ice_servers.is_empty() && p2p_handle.is_some() {
+                stop_p2p(ctx, p2p_handle, None);
+            }
             *ice_servers = servers;
             start_p2p_if_allowed(
                 ctx,

@@ -6,6 +6,13 @@ Open-source native clients and official signed releases for **[DeskBridge](https
 - **Signed Releases & Checksums:** [Releases](https://github.com/kabronkline/deskbridge/releases)
 - **Security, E2EE & Verification:** [SECURITY.md](SECURITY.md)
 
+### NAT Relay & Prepaid Credits Model
+- **Direct UDP P2P (`STUN`) is always free (`0` credits).**
+- When firewall / symmetric NAT traversal requires a relay, Technicians choose any of three modes inside the Console on Windows, macOS, iOS, or Web:
+  1. **Option 1 — Prepaid Metered Relay Credits (12-Month Packs):** Non-renewing one-time packs (`10h`, `30h`, `100h`, FIFO oldest-expiring burn, valid 12 months from purchase) purchased via **Apple StoreKit 2** on Mac App Store & iOS, **Microsoft Store IAP** on Windows MSIX, or **Stripe Checkout** on Direct / Web builds — all syncing automatically under one unified email ledger.
+  2. **Option 2 — Bring-Your-Own Cloudflare Realtime TURN (Free):** Connect your own Cloudflare account (`1,000 GB/mo` free on Cloudflare) via 1-Click OAuth or Scoped API Token.
+  3. **Option 3 — Self-Hosted Instance Owner:** Deploy `deskbridge-server` with `OWNER_EMAILS` configured to access your own instance relay for free and manage credits/TURN via the native **Owner** tab or `/owner`.
+
 ---
 
 ## Repository Layout
@@ -16,7 +23,7 @@ Open-source native clients and official signed releases for **[DeskBridge](https
 │   ├── Cargo.toml          # Rust dependencies & size-optimized release profile
 │   ├── src/                # Native UI (egui + softbuffer), E2EE, WebRTC/relay, input, capture, tray, MCP bridge
 │   ├── installer.nsi       # Windows NSIS installer script
-│   ├── mac/                # Mac App Store entitlements & publishing guide
+│   ├── mac/                # Mac App Store entitlements, StoreKit 2 bridge & publishing guide
 │   ├── msix/               # Microsoft Store MSIX manifest template
 │   └── scripts/            # CI build, MSIX packaging, Mac App Store .pkg & import verification scripts
 ├── ios/                    # Native SwiftUI universal iPhone/iPad app + ReplayKit Broadcast Extension

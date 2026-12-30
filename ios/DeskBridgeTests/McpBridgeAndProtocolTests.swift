@@ -88,4 +88,57 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         XCTAssertEqual(status.turnKeyId, "tk-99887766")
         XCTAssertTrue(status.oauthAvailable)
     }
+
+    func testRelayStatusOwnerOverviewAndRelayWireMessages() throws {
+        let relayJson = """
+        {
+          "isOwner": false,
+          "preferredMode": "auto",
+          "effectiveMode": "metered_credits",
+          "ready": true,
+          "directP2pFree": true,
+          "creditSecondsRemaining": 36000,
+          "creditSecondsTotal": 36000,
+          "ownerRelayConfigured": true,
+          "ownerRelaySource": "env_secrets",
+          "activeLots": [],
+          "paymentProviders": { "stripe": false, "stripeManagedPayments": false, "appleIap": true, "msStoreIap": false },
+          "creditPacks": [
+            { "id": "pack_10h", "name": "10 Relay Hours", "hours": 10, "seconds": 36000, "priceUsdCents": 999, "priceLabel": "$9.99", "appleProductId": "com.kabronkline.deskbridge.credits.10h" }
+          ],
+          "turnStatus": {
+            "configured": false,
+            "source": "none",
+            "cloudflareAccountId": null,
+            "cloudflareAccountName": null,
+            "turnKeyId": null,
+            "turnKeyName": null,
+            "oauthAvailable": true,
+            "scopedTokenTemplateUrl": "",
+            "oauthAuthorizeUrl": null,
+            "updatedAt": null,
+            "lastVerifiedAt": null,
+            "lastError": null
+          }
+        }
+        """
+        let rs = try JSONDecoder().decode(TechnicianRelayStatus.self, from: Data(relayJson.utf8))
+        XCTAssertEqual(rs.effectiveMode, "metered_credits")
+        XCTAssertEqual(rs.creditPacks.first?.appleProductId, "com.kabronkline.deskbridge.credits.10h")
+
+        let modeData = try JSONEncoder().encode(WireMessage.relayMode(active: true, transport: "ws"))
+        let modeStr = String(decoding: modeData, as: UTF8.self)
+        XCTAssertTrue(modeStr.contains(#""type":"relay_mode""#))
+        XCTAssertTrue(modeStr.contains(#""transport":"ws""#))
+
+        let statusJson = #"{"type":"relay_status","active":true,"policy":"owner_metered","usedSeconds":90,"remainingSeconds":35910}"#
+        let decodedStatus = try JSONDecoder().decode(WireMessage.self, from: Data(statusJson.utf8))
+        guard case .relayStatus(let active, let policy, let used, let rem, _, _, _) = decodedStatus else {
+            return XCTFail("Expected relayStatus")
+        }
+        XCTAssertTrue(active)
+        XCTAssertEqual(policy, "owner_metered")
+        XCTAssertEqual(used, 90)
+        XCTAssertEqual(rem, 35910)
+    }
 }
