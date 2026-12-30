@@ -10,9 +10,9 @@ public final class TechnicianStore: ObservableObject {
     @Published public var profile: TechnicianProfile?
     @Published public var relayStatus: TechnicianRelayStatus?
     @Published public var relayBusy = false
-    @Published public var ownerStats: OwnerOverviewStats?
-    @Published public var ownerBusy = false
-    @Published public var ownerError: String?
+    @Published public var adminStats: AdminOverviewStats?
+    @Published public var adminBusy = false
+    @Published public var adminError: String?
     @Published public var turnStatus: TechnicianTurnStatus?
     @Published public var turnBusy = false
     @Published public var turnAccounts: [CloudflareAccountSummary] = []
@@ -169,9 +169,9 @@ public final class TechnicianStore: ObservableObject {
         profile = nil
         relayStatus = nil
         relayBusy = false
-        ownerStats = nil
-        ownerBusy = false
-        ownerError = nil
+        adminStats = nil
+        adminBusy = false
+        adminError = nil
         turnStatus = nil
         turnBusy = false
         turnAccounts = []
@@ -493,7 +493,7 @@ public final class TechnicianStore: ObservableObject {
         }
     }
 
-    // MARK: - Relay Modes & Owner Dashboard
+    // MARK: - Relay Modes & Admin Dashboard
 
     public func refreshRelayStatus() async {
         guard let token = currentToken, !token.isEmpty else { return }
@@ -533,25 +533,25 @@ public final class TechnicianStore: ObservableObject {
         }
     }
 
-    public func refreshOwnerOverview() async {
+    public func refreshAdminOverview() async {
         guard let token = currentToken, !token.isEmpty else { return }
-        ownerBusy = true
-        ownerError = nil
-        defer { ownerBusy = false }
+        adminBusy = true
+        adminError = nil
+        defer { adminBusy = false }
         do {
-            ownerStats = try await api.fetchOwnerOverview(baseURL: settings.normalizedServerURL, token: token)
+            adminStats = try await api.fetchAdminOverview(baseURL: settings.normalizedServerURL, token: token)
         } catch {
-            ownerError = error.localizedDescription
+            adminError = error.localizedDescription
         }
     }
 
-    public func configureOwnerInstanceTurn(action: String, turnKeyId: String? = nil, turnApiToken: String? = nil) async {
+    public func configureAdminInstanceTurn(action: String, turnKeyId: String? = nil, turnApiToken: String? = nil) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        ownerBusy = true
-        ownerError = nil
-        defer { ownerBusy = false }
+        adminBusy = true
+        adminError = nil
+        defer { adminBusy = false }
         do {
-            try await api.configureOwnerInstanceTurn(
+            try await api.configureAdminInstanceTurn(
                 baseURL: settings.normalizedServerURL,
                 token: token,
                 action: action,
@@ -559,59 +559,59 @@ public final class TechnicianStore: ObservableObject {
                 turnApiToken: turnApiToken
             )
             statusMessage = "Updated Instance Relay TURN configuration."
-            await refreshOwnerOverview()
+            await refreshAdminOverview()
             await refreshRelayStatus()
         } catch {
-            ownerError = error.localizedDescription
+            adminError = error.localizedDescription
         }
     }
 
-    public func ownerRegisterTechnician(email: String, note: String?) async {
+    public func adminRegisterTechnician(email: String, note: String?) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        ownerBusy = true
-        ownerError = nil
-        defer { ownerBusy = false }
+        adminBusy = true
+        adminError = nil
+        defer { adminBusy = false }
         do {
-            try await api.ownerRegisterTechnician(
+            try await api.adminRegisterTechnician(
                 baseURL: settings.normalizedServerURL,
                 token: token,
                 email: email,
                 note: note
             )
             statusMessage = "Registered \(email) as an authorized Technician."
-            await refreshOwnerOverview()
+            await refreshAdminOverview()
         } catch {
-            ownerError = error.localizedDescription
+            adminError = error.localizedDescription
         }
     }
 
-    public func ownerRemoveTechnician(email: String) async {
+    public func adminRemoveTechnician(email: String) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        ownerBusy = true
-        ownerError = nil
-        defer { ownerBusy = false }
+        adminBusy = true
+        adminError = nil
+        defer { adminBusy = false }
         do {
-            try await api.ownerRemoveTechnician(
+            try await api.adminRemoveTechnician(
                 baseURL: settings.normalizedServerURL,
                 token: token,
                 email: email
             )
             statusMessage = "Removed Technician access for \(email)."
-            await refreshOwnerOverview()
+            await refreshAdminOverview()
         } catch {
-            ownerError = error.localizedDescription
+            adminError = error.localizedDescription
         }
     }
 
-    public func ownerExternalIdGuard(action: String) async {
+    public func adminExternalIdGuard(action: String) async {
         guard let token = currentToken, !token.isEmpty else { return }
-        ownerBusy = true
-        defer { ownerBusy = false }
+        adminBusy = true
+        defer { adminBusy = false }
         do {
-            try await api.ownerExternalIdGuard(baseURL: settings.normalizedServerURL, token: token, action: action)
-            await refreshOwnerOverview()
+            try await api.adminExternalIdGuard(baseURL: settings.normalizedServerURL, token: token, action: action)
+            await refreshAdminOverview()
         } catch {
-            ownerError = error.localizedDescription
+            adminError = error.localizedDescription
         }
     }
 

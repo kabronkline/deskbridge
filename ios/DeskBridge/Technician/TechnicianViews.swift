@@ -244,7 +244,7 @@ public struct TechnicianWorkspaceView: View {
     @Environment(\.horizontalSizeClass) private var hSize
 
     enum Tab: String, CaseIterable, Identifiable {
-        case sessions, devices, aiMcp, account, owner
+        case sessions, devices, aiMcp, account, admin
         var id: String { rawValue }
         var label: String {
             switch self {
@@ -252,7 +252,7 @@ public struct TechnicianWorkspaceView: View {
             case .devices: return "Devices"
             case .aiMcp: return "AI & MCP"
             case .account: return "Relay & Account"
-            case .owner: return "Owner"
+            case .admin: return "Admin"
             }
         }
         var icon: String {
@@ -261,15 +261,15 @@ public struct TechnicianWorkspaceView: View {
             case .devices: return "desktopcomputer"
             case .aiMcp: return "sparkles"
             case .account: return "person.crop.circle"
-            case .owner: return "crown.fill"
+            case .admin: return "crown.fill"
             }
         }
     }
 
     private var visibleTabs: [Tab] {
         var tabs: [Tab] = [.sessions, .devices, .aiMcp, .account]
-        if store.relayStatus?.isOwner == true {
-            tabs.append(.owner)
+        if store.relayStatus?.isAdmin == true {
+            tabs.append(.admin)
         }
         return tabs
     }
@@ -306,7 +306,7 @@ public struct TechnicianWorkspaceView: View {
         case .devices: TechDevicesTab(store: store)
         case .aiMcp: TechAiMcpTab(store: store, settings: settings)
         case .account: TechAccountTab(store: store, settings: settings)
-        case .owner: TechOwnerTab(store: store)
+        case .admin: TechAdminTab(store: store)
         }
     }
 }
@@ -738,8 +738,8 @@ private struct TechAccountTab: View {
                     if let rs = store.relayStatus {
                         LabeledContent("Direct UDP P2P", value: "Always Free")
                             .foregroundColor(DBTheme.emerald)
-                        if rs.isOwner {
-                            LabeledContent("Owner Role", value: "Free Instance Relay Enabled")
+                        if rs.isAdmin {
+                            LabeledContent("Admin Role", value: "Free Instance Relay Enabled")
                                 .foregroundColor(DBTheme.amber)
                         }
                         Picker(
@@ -753,13 +753,13 @@ private struct TechAccountTab: View {
                         ) {
                             Text("Auto (Smart)").tag("auto")
                             Text("BYO Cloudflare TURN").tag("byo_turn")
-                            if rs.isOwner {
-                                Text("Owner Free Instance Relay").tag("owner_free")
+                            if rs.isAdmin {
+                                Text("Admin Free Instance Relay").tag("admin_free")
                             }
                         }
                         .disabled(store.relayBusy)
 
-                        Text("Direct peer-to-peer WebRTC is always free. When strict NAT requires relaying, DeskBridge uses the Instance Owner TURN relay or your own free BYO Cloudflare Realtime TURN key configured below.")
+                        Text("Direct peer-to-peer WebRTC is always free. When strict NAT requires relaying, DeskBridge uses the Instance Admin TURN relay or your own free BYO Cloudflare Realtime TURN key configured below.")
                             .font(.caption2)
                             .foregroundColor(DBTheme.textSecondary)
 
@@ -1036,8 +1036,8 @@ public struct LegalConsentSheet: View {
                         summaryRow(
                             icon: "sparkles",
                             color: DBTheme.accentStrong,
-                            heading: "Free P2P & BYO TURN; optional prepaid relay.",
-                            detail: "Direct UDP P2P and self-hosted Owner mode are free. Optionally link your own Cloudflare TURN key or buy non-renewing 12-month metered relay credits."
+                            heading: "Free P2P, BYO TURN & self-hosted Admin.",
+                            detail: "Direct UDP P2P and self-hosted Admin mode are free, or link your own free Cloudflare Realtime TURN key."
                         )
                     }
 

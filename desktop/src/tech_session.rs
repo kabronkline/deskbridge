@@ -98,7 +98,7 @@ pub struct RelayConstraints {
 #[allow(dead_code)]
 pub struct TechnicianRelayStatus {
     #[serde(default)]
-    pub is_owner: bool,
+    pub is_admin: bool,
     #[serde(default)]
     pub preferred_mode: String,
     #[serde(default)]
@@ -108,11 +108,11 @@ pub struct TechnicianRelayStatus {
     #[serde(default)]
     pub direct_p2p_free: bool,
     #[serde(default)]
-    pub owner_relay_configured: bool,
+    pub admin_relay_configured: bool,
     #[serde(default)]
-    pub owner_relay_source: String,
+    pub admin_relay_source: String,
     #[serde(default)]
-    pub owner_relay_key_id: Option<String>,
+    pub admin_relay_key_id: Option<String>,
     #[serde(default)]
     pub relay_constraints: RelayConstraints,
     #[serde(default)]
@@ -122,12 +122,12 @@ pub struct TechnicianRelayStatus {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
-pub struct OwnerTechnicianSummary {
+pub struct AdminTechnicianSummary {
     pub email: String,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
-    pub is_owner: bool,
+    pub is_admin: bool,
     #[serde(default)]
     pub preferred_mode: String,
     #[serde(default)]
@@ -147,7 +147,7 @@ pub struct OwnerTechnicianSummary {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
-pub struct OwnerExternalIdGuard {
+pub struct AdminExternalIdGuard {
     #[serde(default)]
     pub allowed: bool,
     #[serde(default)]
@@ -182,9 +182,9 @@ pub struct AuthorizedTechnicianEntry {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(dead_code)]
-pub struct OwnerOverviewStats {
+pub struct AdminOverviewStats {
     #[serde(default)]
-    pub owner_emails: Vec<String>,
+    pub admin_emails: Vec<String>,
     #[serde(default)]
     pub sessions_total: u64,
     #[serde(default)]
@@ -196,15 +196,15 @@ pub struct OwnerOverviewStats {
     #[serde(default)]
     pub technician_count: u64,
     #[serde(default)]
-    pub owner_relay_configured: bool,
+    pub admin_relay_configured: bool,
     #[serde(default)]
-    pub owner_relay_source: String,
+    pub admin_relay_source: String,
     #[serde(default)]
-    pub owner_relay_key_id: Option<String>,
+    pub admin_relay_key_id: Option<String>,
     #[serde(default)]
-    pub external_id_guard: Option<OwnerExternalIdGuard>,
+    pub external_id_guard: Option<AdminExternalIdGuard>,
     #[serde(default)]
-    pub technicians: Vec<OwnerTechnicianSummary>,
+    pub technicians: Vec<AdminTechnicianSummary>,
     #[serde(default)]
     pub authorized_technicians: Vec<AuthorizedTechnicianEntry>,
 }
@@ -387,9 +387,9 @@ pub struct TechState {
     pub profile: Option<TechnicianProfile>,
     pub relay_status: Option<TechnicianRelayStatus>,
     pub relay_busy: bool,
-    pub owner_stats: Option<OwnerOverviewStats>,
-    pub owner_busy: bool,
-    pub owner_error: Option<String>,
+    pub admin_stats: Option<AdminOverviewStats>,
+    pub admin_busy: bool,
+    pub admin_error: Option<String>,
     pub turn_status: Option<TechnicianTurnStatus>,
     pub turn_busy: bool,
     pub turn_accounts: Vec<CloudflareAccountSummary>,
@@ -476,9 +476,9 @@ impl Default for TechState {
             profile: None,
             relay_status: None,
             relay_busy: false,
-            owner_stats: None,
-            owner_busy: false,
-            owner_error: None,
+            admin_stats: None,
+            admin_busy: false,
+            admin_error: None,
             turn_status: None,
             turn_busy: false,
             turn_accounts: Vec::new(),
@@ -779,19 +779,19 @@ pub enum TechCommand {
     // Relay Mode
     RefreshRelayStatus,
     SetRelayMode(String),
-    // Instance Owner Dashboard
-    RefreshOwnerOverview,
-    ConfigureOwnerInstanceTurn {
+    // Instance Admin Dashboard
+    RefreshAdminOverview,
+    ConfigureAdminInstanceTurn {
         action: String,
         turn_key_id: Option<String>,
         turn_api_token: Option<String>,
     },
-    OwnerExternalIdGuard(String),
-    OwnerRegisterTechnician {
+    AdminExternalIdGuard(String),
+    AdminRegisterTechnician {
         email: String,
         note: Option<String>,
     },
-    OwnerRemoveTechnician(String),
+    AdminRemoveTechnician(String),
     // Live Viewer AI Co-Pilot, UAC & User Data
     SetAiMode(AiCopilotMode),
     DecideAiApproval {
@@ -1090,8 +1090,8 @@ async fn fetch_account_snapshot(
         st.profile = None;
         st.relay_status = None;
         st.relay_busy = false;
-        st.owner_stats = None;
-        st.owner_busy = false;
+        st.admin_stats = None;
+        st.admin_busy = false;
         st.turn_status = None;
         st.turn_busy = false;
         st.turn_accounts.clear();
@@ -2777,7 +2777,7 @@ pub fn spawn_tech_backend(
                     ctx.notify_state();
                 }
 
-                TechCommand::RefreshOwnerOverview => {
+                TechCommand::RefreshAdminOverview => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
@@ -2785,36 +2785,36 @@ pub fn spawn_tech_backend(
                     let base = cfg.server_url.trim_end_matches('/');
                     {
                         let mut st = ctx.state.lock().expect("tech state lock");
-                        st.owner_busy = true;
-                        st.owner_error = None;
+                        st.admin_busy = true;
+                        st.admin_error = None;
                     }
                     ctx.notify_state();
                     match client
-                        .get(format!("{base}/api/owner/overview"))
+                        .get(format!("{base}/api/admin/overview"))
                         .bearer_auth(&cfg.technician_token)
                         .send()
                         .await
                     {
                         Ok(r) if r.status().is_success() => {
-                            if let Ok(ov) = r.json::<OwnerOverviewStats>().await {
-                                ctx.state.lock().expect("tech state lock").owner_stats = Some(ov);
+                            if let Ok(ov) = r.json::<AdminOverviewStats>().await {
+                                ctx.state.lock().expect("tech state lock").admin_stats = Some(ov);
                             }
                         }
                         Ok(r) => {
                             let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(extract_api_error_message(&txt));
                         }
                         Err(e) => {
-                            ctx.state.lock().expect("tech state lock").owner_error =
-                                Some(format!("Owner dashboard request failed: {e}"));
+                            ctx.state.lock().expect("tech state lock").admin_error =
+                                Some(format!("Admin dashboard request failed: {e}"));
                         }
                     }
-                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.state.lock().expect("tech state lock").admin_busy = false;
                     ctx.notify_state();
                 }
 
-                TechCommand::ConfigureOwnerInstanceTurn {
+                TechCommand::ConfigureAdminInstanceTurn {
                     action,
                     turn_key_id,
                     turn_api_token,
@@ -2824,10 +2824,10 @@ pub fn spawn_tech_backend(
                         continue;
                     }
                     let base = cfg.server_url.trim_end_matches('/');
-                    ctx.state.lock().expect("tech state lock").owner_busy = true;
+                    ctx.state.lock().expect("tech state lock").admin_busy = true;
                     ctx.notify_state();
                     match client
-                        .post(format!("{base}/api/owner/turn"))
+                        .post(format!("{base}/api/admin/turn"))
                         .bearer_auth(&cfg.technician_token)
                         .json(&serde_json::json!({
                             "action": action,
@@ -2840,39 +2840,39 @@ pub fn spawn_tech_backend(
                         Ok(r) if r.status().is_success() => {
                             ctx.state.lock().expect("tech state lock").status_banner =
                                 Some("Updated Instance Relay TURN configuration.".into());
-                            let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshAdminOverview);
                             let _ = ctx.cmd_tx.send(TechCommand::RefreshRelayStatus);
                         }
                         Ok(r) => {
                             let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(extract_api_error_message(&txt));
                         }
                         Err(e) => {
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(format!("Failed updating instance TURN: {e}"));
                         }
                     }
-                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.state.lock().expect("tech state lock").admin_busy = false;
                     ctx.notify_state();
                 }
 
-                TechCommand::OwnerExternalIdGuard(action) => {
+                TechCommand::AdminExternalIdGuard(action) => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
                     }
                     let base = cfg.server_url.trim_end_matches('/');
                     let _ = client
-                        .post(format!("{base}/api/owner/external-id-guard"))
+                        .post(format!("{base}/api/admin/external-id-guard"))
                         .bearer_auth(&cfg.technician_token)
                         .json(&serde_json::json!({ "action": action }))
                         .send()
                         .await;
-                    let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                    let _ = ctx.cmd_tx.send(TechCommand::RefreshAdminOverview);
                 }
 
-                TechCommand::OwnerRegisterTechnician { email, note } => {
+                TechCommand::AdminRegisterTechnician { email, note } => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
@@ -2880,12 +2880,12 @@ pub fn spawn_tech_backend(
                     let base = cfg.server_url.trim_end_matches('/');
                     {
                         let mut st = ctx.state.lock().expect("tech state lock");
-                        st.owner_busy = true;
-                        st.owner_error = None;
+                        st.admin_busy = true;
+                        st.admin_error = None;
                     }
                     ctx.notify_state();
                     match client
-                        .post(format!("{base}/api/owner/technicians"))
+                        .post(format!("{base}/api/admin/technicians"))
                         .bearer_auth(&cfg.technician_token)
                         .json(&serde_json::json!({
                             "email": email,
@@ -2898,23 +2898,23 @@ pub fn spawn_tech_backend(
                             ctx.state.lock().expect("tech state lock").status_banner = Some(format!(
                                 "Registered {email} as an authorized Technician across all sign-in providers."
                             ));
-                            let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshAdminOverview);
                         }
                         Ok(r) => {
                             let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(extract_api_error_message(&txt));
                         }
                         Err(e) => {
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(format!("Failed registering technician: {e}"));
                         }
                     }
-                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.state.lock().expect("tech state lock").admin_busy = false;
                     ctx.notify_state();
                 }
 
-                TechCommand::OwnerRemoveTechnician(email) => {
+                TechCommand::AdminRemoveTechnician(email) => {
                     let cfg = ctx.store.get();
                     if cfg.technician_token.trim().is_empty() {
                         continue;
@@ -2922,12 +2922,12 @@ pub fn spawn_tech_backend(
                     let base = cfg.server_url.trim_end_matches('/');
                     {
                         let mut st = ctx.state.lock().expect("tech state lock");
-                        st.owner_busy = true;
-                        st.owner_error = None;
+                        st.admin_busy = true;
+                        st.admin_error = None;
                     }
                     ctx.notify_state();
                     match client
-                        .delete(format!("{base}/api/owner/technicians"))
+                        .delete(format!("{base}/api/admin/technicians"))
                         .bearer_auth(&cfg.technician_token)
                         .json(&serde_json::json!({ "email": email }))
                         .send()
@@ -2936,19 +2936,19 @@ pub fn spawn_tech_backend(
                         Ok(r) if r.status().is_success() => {
                             ctx.state.lock().expect("tech state lock").status_banner =
                                 Some(format!("Removed Technician access for {email}."));
-                            let _ = ctx.cmd_tx.send(TechCommand::RefreshOwnerOverview);
+                            let _ = ctx.cmd_tx.send(TechCommand::RefreshAdminOverview);
                         }
                         Ok(r) => {
                             let txt = r.text().await.unwrap_or_default();
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(extract_api_error_message(&txt));
                         }
                         Err(e) => {
-                            ctx.state.lock().expect("tech state lock").owner_error =
+                            ctx.state.lock().expect("tech state lock").admin_error =
                                 Some(format!("Failed removing technician: {e}"));
                         }
                     }
-                    ctx.state.lock().expect("tech state lock").owner_busy = false;
+                    ctx.state.lock().expect("tech state lock").admin_busy = false;
                     ctx.notify_state();
                 }
 
@@ -4506,42 +4506,42 @@ mod tests {
     }
 
     #[test]
-    fn parses_open_source_relay_status_owner_overview_and_wire_messages() {
+    fn parses_open_source_relay_status_admin_overview_and_wire_messages() {
         let rs: TechnicianRelayStatus = serde_json::from_str(
             r#"{
-              "isOwner": true,
+              "isAdmin": true,
               "preferredMode": "auto",
-              "effectiveMode": "owner_free",
+              "effectiveMode": "admin_free",
               "ready": true,
               "directP2pFree": true,
-              "ownerRelayConfigured": true,
-              "ownerRelaySource": "env_secrets",
-              "ownerRelayKeyId": "tk-owner-1",
+              "adminRelayConfigured": true,
+              "adminRelaySource": "env_secrets",
+              "adminRelayKeyId": "tk-admin-1",
               "relayConstraints": { "maxBitrateBps": 4500000, "fairUseBytesPerMinute": 35000000, "leaseSeconds": 300 },
               "turnStatus": { "configured": false }
             }"#,
         )
         .expect("relay status");
-        assert!(rs.is_owner);
-        assert_eq!(rs.effective_mode, "owner_free");
-        assert_eq!(rs.owner_relay_key_id.as_deref(), Some("tk-owner-1"));
+        assert!(rs.is_admin);
+        assert_eq!(rs.effective_mode, "admin_free");
+        assert_eq!(rs.admin_relay_key_id.as_deref(), Some("tk-admin-1"));
 
-        let ov: OwnerOverviewStats = serde_json::from_str(
+        let ov: AdminOverviewStats = serde_json::from_str(
             r#"{
-              "ownerEmails": ["kabronkline@gmail.com"],
+              "adminEmails": ["kabronkline@gmail.com"],
               "sessionsTotal": 12,
               "sessionsActive": 2,
               "devicesTotal": 4,
               "devicesOnline": 3,
               "technicianCount": 5,
-              "ownerRelayConfigured": true,
-              "ownerRelaySource": "instance_config",
+              "adminRelayConfigured": true,
+              "adminRelaySource": "instance_config",
               "technicians": [{ "email": "tech@example.com", "name": "Tech", "effectiveMode": "byo_turn", "turnLinked": true }],
               "authorizedTechnicians": [{ "email": "tech@example.com", "note": "Support seat", "addedByEmail": "kabronkline@gmail.com", "createdAt": 1700000000000 }]
             }"#,
         )
-        .expect("owner overview");
-        assert_eq!(ov.owner_emails, vec!["kabronkline@gmail.com"]);
+        .expect("admin overview");
+        assert_eq!(ov.admin_emails, vec!["kabronkline@gmail.com"]);
         assert_eq!(ov.technicians.len(), 1);
         assert!(ov.technicians[0].turn_linked);
         assert_eq!(ov.authorized_technicians.len(), 1);
@@ -4555,7 +4555,7 @@ mod tests {
         assert!(wire_mode.contains(r#""type":"relay_mode""#));
 
         let parsed_status: WireMessage = serde_json::from_str(
-            r#"{"type":"relay_status","active":true,"policy":"owner_free","usedSeconds":120}"#,
+            r#"{"type":"relay_status","active":true,"policy":"admin_free","usedSeconds":120}"#,
         )
         .unwrap();
         match parsed_status {
@@ -4566,7 +4566,7 @@ mod tests {
                 ..
             } => {
                 assert!(active);
-                assert_eq!(policy, "owner_free");
+                assert_eq!(policy, "admin_free");
                 assert_eq!(used_seconds, 120);
             }
             other => panic!("unexpected wire variant: {other:?}"),

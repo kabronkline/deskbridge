@@ -203,7 +203,7 @@ public struct TechAiMcpTab: View {
     }
 }
 
-public struct TechOwnerTab: View {
+public struct TechAdminTab: View {
     @ObservedObject var store: TechnicianStore
     @State private var instKeyId = ""
     @State private var instApiToken = ""
@@ -213,7 +213,7 @@ public struct TechOwnerTab: View {
     public var body: some View {
         NavigationStack {
             List {
-                if let err = store.ownerError {
+                if let err = store.adminError {
                     Section {
                         Text(err).font(.caption).foregroundColor(DBTheme.danger)
                     }
@@ -224,7 +224,7 @@ public struct TechOwnerTab: View {
                     }
                 }
 
-                if let ov = store.ownerStats {
+                if let ov = store.adminStats {
                     Section("Overview") {
                         LabeledContent("Sessions", value: "\(ov.sessionsActive) active / \(ov.sessionsTotal) total")
                         LabeledContent("Devices", value: "\(ov.devicesOnline) online / \(ov.devicesTotal) total")
@@ -232,14 +232,14 @@ public struct TechOwnerTab: View {
                     }
 
                     Section("Instance Shared Cloudflare TURN") {
-                        LabeledContent("Source", value: ov.ownerRelaySource)
-                        if let kid = ov.ownerRelayKeyId, !kid.isEmpty {
+                        LabeledContent("Source", value: ov.adminRelaySource)
+                        if let kid = ov.adminRelayKeyId, !kid.isEmpty {
                             LabeledContent("TURN Key ID", value: kid).font(.caption.monospaced())
                         }
                         Button("Use My Personal TURN Key") {
-                            Task { await store.configureOwnerInstanceTurn(action: "use_my_turn") }
+                            Task { await store.configureAdminInstanceTurn(action: "use_my_turn") }
                         }
-                        .disabled(store.ownerBusy)
+                        .disabled(store.adminBusy)
                         TextField("Instance TURN Key ID", text: $instKeyId)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -249,13 +249,13 @@ public struct TechOwnerTab: View {
                         Button("Save Instance TURN Key") {
                             let k = instKeyId; let t = instApiToken
                             instKeyId = ""; instApiToken = ""
-                            Task { await store.configureOwnerInstanceTurn(action: "manual", turnKeyId: k, turnApiToken: t) }
+                            Task { await store.configureAdminInstanceTurn(action: "manual", turnKeyId: k, turnApiToken: t) }
                         }
-                        .disabled(store.ownerBusy || instKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || instApiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(store.adminBusy || instKeyId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || instApiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("Clear Stored Instance TURN", role: .destructive) {
-                            Task { await store.configureOwnerInstanceTurn(action: "clear") }
+                            Task { await store.configureAdminInstanceTurn(action: "clear") }
                         }
-                        .disabled(store.ownerBusy)
+                        .disabled(store.adminBusy)
                     }
 
                     Section("Authorized Technician Emails") {
@@ -271,9 +271,9 @@ public struct TechOwnerTab: View {
                             let em = regEmail.trimmingCharacters(in: .whitespacesAndNewlines)
                             let n = regNote.trimmingCharacters(in: .whitespacesAndNewlines)
                             regEmail = ""; regNote = ""
-                            Task { await store.ownerRegisterTechnician(email: em, note: n.isEmpty ? nil : n) }
+                            Task { await store.adminRegisterTechnician(email: em, note: n.isEmpty ? nil : n) }
                         }
-                        .disabled(store.ownerBusy || regEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(store.adminBusy || regEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if let authTechs = ov.authorizedTechnicians, !authTechs.isEmpty {
                             ForEach(authTechs) { entry in
@@ -288,10 +288,10 @@ public struct TechOwnerTab: View {
                                     }
                                     Spacer()
                                     Button("Remove", role: .destructive) {
-                                        Task { await store.ownerRemoveTechnician(email: entry.email) }
+                                        Task { await store.adminRemoveTechnician(email: entry.email) }
                                     }
                                     .font(.caption)
-                                    .disabled(store.ownerBusy)
+                                    .disabled(store.adminBusy)
                                 }
                             }
                         }
@@ -303,9 +303,9 @@ public struct TechOwnerTab: View {
                             LabeledContent("Status", value: guardInfo.paused ? "Paused" : "Active")
                                 .foregroundColor(guardInfo.paused ? DBTheme.amber : DBTheme.emerald)
                             Button(guardInfo.paused ? "Reset Guard" : "Trip Pause") {
-                                Task { await store.ownerExternalIdGuard(action: guardInfo.paused ? "reset" : "trip") }
+                                Task { await store.adminExternalIdGuard(action: guardInfo.paused ? "reset" : "trip") }
                             }
-                            .disabled(store.ownerBusy)
+                            .disabled(store.adminBusy)
                         }
                     }
 
@@ -322,27 +322,27 @@ public struct TechOwnerTab: View {
                     }
                 } else {
                     Section {
-                        Button(store.ownerBusy ? "Loading Overview..." : "Load Owner Dashboard") {
-                            Task { await store.refreshOwnerOverview() }
+                        Button(store.adminBusy ? "Loading Overview..." : "Load Admin Dashboard") {
+                            Task { await store.refreshAdminOverview() }
                         }
-                        .disabled(store.ownerBusy)
+                        .disabled(store.adminBusy)
                     }
                 }
             }
-            .navigationTitle("Owner Dashboard")
+            .navigationTitle("Admin Dashboard")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        Task { await store.refreshOwnerOverview() }
+                        Task { await store.refreshAdminOverview() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .disabled(store.ownerBusy)
+                    .disabled(store.adminBusy)
                 }
             }
             .task {
-                if store.ownerStats == nil {
-                    await store.refreshOwnerOverview()
+                if store.adminStats == nil {
+                    await store.refreshAdminOverview()
                 }
             }
         }

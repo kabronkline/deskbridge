@@ -9,9 +9,9 @@ Open-source native desktop clients and official signed releases for **[DeskBridg
 ### Free Open-Source Relay & Access Model
 - **Direct Website Distribution Only:** Windows (Portable QuickSupport & System Service Installer with full UAC Secure Desktop parity) and macOS (Developer ID signed & notarized `.dmg`/`.zip`) are downloaded directly from the portal or GitHub Releases — no app store sandboxing or monetization gates.
 - **Direct UDP P2P (`STUN`) is always free.** When strict NAT traversal requires a relay:
-  1. **Self-Hosted Instance Owner Relay:** Deploy `deskbridge-server` with `OWNER_EMAILS` configured to use your own instance Cloudflare TURN relay cleanly (`OWNER_CF_TURN_*` or DB config).
+  1. **Self-Hosted Instance Admin Relay:** Deploy `deskbridge-server` with `ADMIN_EMAILS` configured to use your own instance Cloudflare TURN relay cleanly (`ADMIN_CF_TURN_*` or DB config).
   2. **Bring-Your-Own Cloudflare Realtime TURN (Free):** Connect any technician's own free Cloudflare account (`1,000 GB/mo` free on Cloudflare) via 1-Click OAuth or Scoped API Token.
-- **Technician Identity Allowlist:** Instance owners can register authorized Technician email addresses directly in the **Owner** tab (Desktop/iOS) or `/owner` (Web), letting those identities sign in through Google, Microsoft, Sign in with Apple, or Dedicated DeskBridge Account.
+- **Technician Identity Allowlist:** Instance admins can register authorized Technician email addresses directly in the **Admin** tab (Desktop/iOS) or `/admin` (Web), letting those identities sign in through Google, Microsoft, Sign in with Apple, or Dedicated DeskBridge Account.
 
 ---
 

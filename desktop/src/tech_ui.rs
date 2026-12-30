@@ -28,7 +28,7 @@ pub enum TechConsoleTab {
     Devices,
     AiMcp,
     TurnSettings,
-    Owner,
+    Admin,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub struct TechUiState {
     pub oauth_custom_redirect_draft: String,
     pub new_token_name_draft: String,
 
-    // Cloudflare TURN onboarding & Owner tab state
+    // Cloudflare TURN onboarding & Admin tab state
     pub turn_api_token_draft: String,
     pub turn_account_id_draft: String,
     pub turn_selected_account_id: String,
@@ -90,10 +90,10 @@ pub struct TechUiState {
     pub turn_manual_token_draft: String,
     pub turn_show_manual: bool,
     pub turn_show_account_id: bool,
-    pub owner_turn_key_draft: String,
-    pub owner_turn_token_draft: String,
-    pub owner_tech_email_draft: String,
-    pub owner_tech_note_draft: String,
+    pub admin_turn_key_draft: String,
+    pub admin_turn_token_draft: String,
+    pub admin_tech_email_draft: String,
+    pub admin_tech_note_draft: String,
 
     // Live viewer state
     pub interactive: bool,
@@ -158,10 +158,10 @@ impl Default for TechUiState {
             turn_manual_token_draft: String::new(),
             turn_show_manual: false,
             turn_show_account_id: false,
-            owner_turn_key_draft: String::new(),
-            owner_turn_token_draft: String::new(),
-            owner_tech_email_draft: String::new(),
-            owner_tech_note_draft: String::new(),
+            admin_turn_key_draft: String::new(),
+            admin_turn_token_draft: String::new(),
+            admin_tech_email_draft: String::new(),
+            admin_tech_note_draft: String::new(),
             interactive: true,
             view_mode: TechViewMode::Fit,
             zoom_pct: 100,
@@ -532,8 +532,8 @@ pub fn render_technician_console(
 
                 if let Some(rs) = &tech_snap.relay_status {
                     match rs.effective_mode.as_str() {
-                        "owner_free" => {
-                            badge(ui, "Owner · Free Relay", AMBER_SOFT, AMBER_TEXT);
+                        "admin_free" => {
+                            badge(ui, "Admin · Free Relay", AMBER_SOFT, AMBER_TEXT);
                         }
                         "byo_turn" => {
                             badge(ui, "BYO Cloudflare TURN", EMERALD_SOFT, EMERALD_TEXT);
@@ -658,8 +658,8 @@ pub fn render_technician_console(
                     open_legal_modal,
                 );
             }
-            TechConsoleTab::Owner => {
-                tech_console_tabs::render_owner_tab(state, ui, tech_snap, tech_tx);
+            TechConsoleTab::Admin => {
+                tech_console_tabs::render_admin_tab(state, ui, tech_snap, tech_tx);
             }
         }
     }

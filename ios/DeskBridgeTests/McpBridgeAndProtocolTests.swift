@@ -89,17 +89,17 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         XCTAssertTrue(status.oauthAvailable)
     }
 
-    func testRelayStatusOwnerOverviewAndRelayWireMessages() throws {
+    func testRelayStatusAdminOverviewAndRelayWireMessages() throws {
         let relayJson = """
         {
-          "isOwner": true,
+          "isAdmin": true,
           "preferredMode": "auto",
-          "effectiveMode": "owner_free",
+          "effectiveMode": "admin_free",
           "ready": true,
           "directP2pFree": true,
-          "ownerRelayConfigured": true,
-          "ownerRelaySource": "env_secrets",
-          "ownerRelayKeyId": "tk-owner-1",
+          "adminRelayConfigured": true,
+          "adminRelaySource": "env_secrets",
+          "adminRelayKeyId": "tk-admin-1",
           "turnStatus": {
             "configured": false,
             "source": "none",
@@ -117,27 +117,27 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         }
         """
         let rs = try JSONDecoder().decode(TechnicianRelayStatus.self, from: Data(relayJson.utf8))
-        XCTAssertTrue(rs.isOwner)
-        XCTAssertEqual(rs.effectiveMode, "owner_free")
-        XCTAssertEqual(rs.ownerRelayKeyId, "tk-owner-1")
+        XCTAssertTrue(rs.isAdmin)
+        XCTAssertEqual(rs.effectiveMode, "admin_free")
+        XCTAssertEqual(rs.adminRelayKeyId, "tk-admin-1")
 
         let ovJson = """
         {
-          "ownerEmails": ["kabronkline@gmail.com"],
+          "adminEmails": ["kabronkline@gmail.com"],
           "sessionsTotal": 12,
           "sessionsActive": 2,
           "devicesTotal": 4,
           "devicesOnline": 3,
           "technicianCount": 5,
-          "ownerRelayConfigured": true,
-          "ownerRelaySource": "instance_config",
+          "adminRelayConfigured": true,
+          "adminRelaySource": "instance_config",
           "technicians": [],
           "authorizedTechnicians": [
             { "email": "tech@example.com", "note": "Support seat", "addedByEmail": "kabronkline@gmail.com", "createdAt": 1700000000000 }
           ]
         }
         """
-        let ov = try JSONDecoder().decode(OwnerOverviewStats.self, from: Data(ovJson.utf8))
+        let ov = try JSONDecoder().decode(AdminOverviewStats.self, from: Data(ovJson.utf8))
         XCTAssertEqual(ov.authorizedTechnicians?.first?.email, "tech@example.com")
 
         let modeData = try JSONEncoder().encode(WireMessage.relayMode(active: true, transport: "ws"))
@@ -145,13 +145,13 @@ final class McpBridgeAndProtocolTests: XCTestCase {
         XCTAssertTrue(modeStr.contains(#""type":"relay_mode""#))
         XCTAssertTrue(modeStr.contains(#""transport":"ws""#))
 
-        let statusJson = #"{"type":"relay_status","active":true,"policy":"owner_free","usedSeconds":90}"#
+        let statusJson = #"{"type":"relay_status","active":true,"policy":"admin_free","usedSeconds":90}"#
         let decodedStatus = try JSONDecoder().decode(WireMessage.self, from: Data(statusJson.utf8))
         guard case .relayStatus(let active, let policy, let used, _, _, _, _) = decodedStatus else {
             return XCTFail("Expected relayStatus")
         }
         XCTAssertTrue(active)
-        XCTAssertEqual(policy, "owner_free")
+        XCTAssertEqual(policy, "admin_free")
         XCTAssertEqual(used, 90)
     }
 }

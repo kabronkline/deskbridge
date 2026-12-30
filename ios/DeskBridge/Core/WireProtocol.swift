@@ -639,22 +639,22 @@ public struct AuthorizedTechnicianEntry: Codable, Equatable, Identifiable, Senda
 }
 
 public struct TechnicianRelayStatus: Codable, Equatable, Sendable {
-    public let isOwner: Bool
+    public let isAdmin: Bool
     public let preferredMode: String
     public let effectiveMode: String
     public let ready: Bool
     public let directP2pFree: Bool?
-    public let ownerRelayConfigured: Bool
-    public let ownerRelaySource: String
-    public let ownerRelayKeyId: String?
+    public let adminRelayConfigured: Bool
+    public let adminRelaySource: String
+    public let adminRelayKeyId: String?
     public let turnStatus: TechnicianTurnStatus
 }
 
-public struct OwnerTechnicianSummary: Codable, Equatable, Identifiable, Sendable {
+public struct AdminTechnicianSummary: Codable, Equatable, Identifiable, Sendable {
     public var id: String { email }
     public let email: String
     public let name: String
-    public let isOwner: Bool?
+    public let isAdmin: Bool?
     public let preferredMode: String
     public let effectiveMode: String
     public let turnLinked: Bool
@@ -664,7 +664,7 @@ public struct OwnerTechnicianSummary: Codable, Equatable, Identifiable, Sendable
     public let latestConsentVersion: String?
 }
 
-public struct OwnerExternalIdGuard: Codable, Equatable, Sendable {
+public struct AdminExternalIdGuard: Codable, Equatable, Sendable {
     public let allowed: Bool
     public let monthYm: String
     public let currentMau: Int
@@ -675,18 +675,18 @@ public struct OwnerExternalIdGuard: Codable, Equatable, Sendable {
     public let pausedAt: Int64?
 }
 
-public struct OwnerOverviewStats: Codable, Equatable, Sendable {
-    public let ownerEmails: [String]
+public struct AdminOverviewStats: Codable, Equatable, Sendable {
+    public let adminEmails: [String]
     public let sessionsTotal: Int
     public let sessionsActive: Int
     public let devicesTotal: Int
     public let devicesOnline: Int
     public let technicianCount: Int
-    public let ownerRelayConfigured: Bool
-    public let ownerRelaySource: String
-    public let ownerRelayKeyId: String?
-    public let externalIdGuard: OwnerExternalIdGuard?
-    public let technicians: [OwnerTechnicianSummary]
+    public let adminRelayConfigured: Bool
+    public let adminRelaySource: String
+    public let adminRelayKeyId: String?
+    public let externalIdGuard: AdminExternalIdGuard?
+    public let technicians: [AdminTechnicianSummary]
     public let authorizedTechnicians: [AuthorizedTechnicianEntry]?
 }
 
@@ -1080,7 +1080,7 @@ public enum WireMessage: Codable, Equatable, Sendable {
         case "relay_status":
             self = .relayStatus(
                 active: try c.decodeIfPresent(Bool.self, forKey: .active) ?? false,
-                policy: try c.decodeIfPresent(String.self, forKey: .policy) ?? "owner_metered",
+                policy: try c.decodeIfPresent(String.self, forKey: .policy) ?? "admin_free",
                 usedSeconds: try c.decodeIfPresent(Int.self, forKey: .usedSeconds),
                 remainingSeconds: try c.decodeIfPresent(Int.self, forKey: .remainingSeconds),
                 paused: try c.decodeIfPresent(Bool.self, forKey: .paused),

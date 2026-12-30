@@ -537,7 +537,7 @@ public final class DeskBridgeAPI: Sendable {
         return try await perform(req, as: TurnStatusResponse.self)
     }
 
-    // MARK: - Relay Modes & Owner Dashboard
+    // MARK: - Relay Modes & Admin Dashboard
 
     public func fetchRelayStatus(baseURL: String, token: String) async throws -> RelayStatusResponse {
         let req = try makeRequest(baseURL: baseURL, path: "/api/relay/status", token: token)
@@ -558,12 +558,12 @@ public final class DeskBridgeAPI: Sendable {
         return try await perform(req, as: IceServersResponse.self)
     }
 
-    public func fetchOwnerOverview(baseURL: String, token: String) async throws -> OwnerOverviewStats {
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/overview", token: token)
-        return try await perform(req, as: OwnerOverviewStats.self)
+    public func fetchAdminOverview(baseURL: String, token: String) async throws -> AdminOverviewStats {
+        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/overview", token: token)
+        return try await perform(req, as: AdminOverviewStats.self)
     }
 
-    public func configureOwnerInstanceTurn(
+    public func configureAdminInstanceTurn(
         baseURL: String,
         token: String,
         action: String,
@@ -576,38 +576,38 @@ public final class DeskBridgeAPI: Sendable {
             let turnApiToken: String?
         }
         let body = try encoder.encode(Payload(action: action, turnKeyId: turnKeyId, turnApiToken: turnApiToken))
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/turn", method: "POST", token: token, body: body)
+        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/turn", method: "POST", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
         }
     }
 
-    public func ownerRegisterTechnician(baseURL: String, token: String, email: String, note: String?) async throws {
+    public func adminRegisterTechnician(baseURL: String, token: String, email: String, note: String?) async throws {
         struct Payload: Encodable {
             let email: String
             let note: String?
         }
         let body = try encoder.encode(Payload(email: email, note: note))
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/technicians", method: "POST", token: token, body: body)
+        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/technicians", method: "POST", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
         }
     }
 
-    public func ownerRemoveTechnician(baseURL: String, token: String, email: String) async throws {
+    public func adminRemoveTechnician(baseURL: String, token: String, email: String) async throws {
         let body = try encoder.encode(["email": email])
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/technicians", method: "DELETE", token: token, body: body)
+        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/technicians", method: "DELETE", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)
         }
     }
 
-    public func ownerExternalIdGuard(baseURL: String, token: String, action: String) async throws {
+    public func adminExternalIdGuard(baseURL: String, token: String, action: String) async throws {
         let body = try encoder.encode(["action": action])
-        let req = try makeRequest(baseURL: baseURL, path: "/api/owner/external-id-guard", method: "POST", token: token, body: body)
+        let req = try makeRequest(baseURL: baseURL, path: "/api/admin/external-id-guard", method: "POST", token: token, body: body)
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             throw parseHTTPError(status: (response as? HTTPURLResponse)?.statusCode ?? 400, data: data)

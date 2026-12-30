@@ -11,10 +11,10 @@ use sha2::{Digest, Sha512};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-30.v5";
+pub const LEGAL_DOCUMENT_VERSION: &str = "2026-12-30.v6";
 pub const LEGAL_EFFECTIVE_DATE: &str = "December 30, 2026";
 pub const LEGAL_DOCUMENT_SHA512: &str =
-    "b0f3aae185b8d7a6362163bb872899320b43be47c7bb8e75d2b19ca3c774a2c05d5300bc44a95bb85a50b9e9cbb7646a6de0195011c3b948c8f68d8deeee8053";
+    "fb4507457bbb229d1ada5809061efe1e852478764978348b03b45ecf4607e0fcd38bd9508abdf53580e1da55d66a8f0a82ee0f0ac417962e4f9310452b8a0eb8";
 
 pub const LEGAL_REQUIRED_CLAUSES: &[&str] = &[
     "terms_and_eula",
@@ -40,7 +40,7 @@ pub const LEGAL_SECTIONS: &[LegalSectionDef] = &[
         paragraphs: &[
             "By accessing support.kabronkline.com, signing in as a Technician, joining a session as a Guest, or installing, running, or connecting the DeskBridge desktop client or services (\"DeskBridge\" or the \"Service\"), you (\"User\") enter into a binding legal agreement with Kabron Kline and the authors, contributors, maintainers, and operators of DeskBridge (\"Authors\").",
             "Subject to full compliance with this Agreement, the Authors grant you a limited, non-exclusive, non-transferable, revocable license to use DeskBridge solely for lawful remote technical support and administration of systems you own or have explicit authorization to access.",
-            "DeskBridge provides free, open-source desktop remote support software and self-hosted Server Owner mode. When peer-to-peer NAT traversal requires a relay, Technicians connect their own Cloudflare Realtime TURN credentials (free BYO Relay) or use their self-hosted Server Owner instance relay. Features and availability may change at any time.",
+            "DeskBridge provides free, open-source desktop remote support software and self-hosted Server Admin mode. When peer-to-peer NAT traversal requires a relay, Technicians connect their own Cloudflare Realtime TURN credentials (free BYO Relay) or use their self-hosted Server Admin instance relay. Features and availability may change at any time.",
         ],
     },
     LegalSectionDef {

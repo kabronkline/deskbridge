@@ -28,7 +28,7 @@ pub fn render_console_tab_bar(
     tech_snap: &TechState,
     tech_tx: &mpsc::UnboundedSender<TechCommand>,
 ) {
-    let is_owner = tech_snap.relay_status.as_ref().is_some_and(|r| r.is_owner);
+    let is_admin = tech_snap.relay_status.as_ref().is_some_and(|r| r.is_admin);
     ui.horizontal_wrapped(|ui| {
         let mut tabs = vec![
             (TechConsoleTab::Sessions, "Sessions"),
@@ -36,8 +36,8 @@ pub fn render_console_tab_bar(
             (TechConsoleTab::AiMcp, "AI & MCP"),
             (TechConsoleTab::TurnSettings, "Relay & Settings"),
         ];
-        if is_owner {
-            tabs.push((TechConsoleTab::Owner, "Owner"));
+        if is_admin {
+            tabs.push((TechConsoleTab::Admin, "Admin"));
         }
         for (tab, label) in tabs {
             let active = state.console_tab == tab;
@@ -60,8 +60,8 @@ pub fn render_console_tab_bar(
                 } else if tab == TechConsoleTab::TurnSettings {
                     let _ = tech_tx.send(TechCommand::RefreshRelayStatus);
                     let _ = tech_tx.send(TechCommand::RefreshTurnStatus);
-                } else if tab == TechConsoleTab::Owner {
-                    let _ = tech_tx.send(TechCommand::RefreshOwnerOverview);
+                } else if tab == TechConsoleTab::Admin {
+                    let _ = tech_tx.send(TechCommand::RefreshAdminOverview);
                 }
             }
         }
@@ -936,7 +936,7 @@ pub fn render_turn_settings_tab(
         ui.add_space(4.0);
         ui.add(
             egui::Label::new(
-                RichText::new("Direct peer-to-peer WebRTC runs directly between devices with zero relay usage. When NAT traversal requires a relay, DeskBridge uses the Instance Owner's Cloudflare TURN key (if authorized) or your free BYO Cloudflare Realtime TURN key below.")
+                RichText::new("Direct peer-to-peer WebRTC runs directly between devices with zero relay usage. When NAT traversal requires a relay, DeskBridge uses the Instance Admin's Cloudflare TURN key (if authorized) or your free BYO Cloudflare Realtime TURN key below.")
                     .size(12.0)
                     .color(TEXT_SECONDARY),
             )
@@ -952,8 +952,8 @@ pub fn render_turn_settings_tab(
                         ("auto", "Auto (Smart)"),
                         ("byo_turn", "BYO Cloudflare TURN"),
                     ];
-                    if rs.is_owner {
-                        modes.push(("owner_free", "Owner Free Instance Relay"));
+                    if rs.is_admin {
+                        modes.push(("admin_free", "Admin Free Instance Relay"));
                     }
                     for (mode_id, mode_label) in modes {
                         let selected = rs.preferred_mode == mode_id;
@@ -973,8 +973,8 @@ pub fn render_turn_settings_tab(
 
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                if rs.is_owner {
-                    badge(ui, "Instance Owner: Free Instance Relay Active", AMBER_SOFT, AMBER_TEXT);
+                if rs.is_admin {
+                    badge(ui, "Instance Admin: Free Instance Relay Active", AMBER_SOFT, AMBER_TEXT);
                 } else if rs.turn_status.configured {
                     badge(ui, "BYO Cloudflare TURN Ready", EMERALD_SOFT, EMERALD_TEXT);
                 } else {
@@ -1353,37 +1353,37 @@ pub fn render_turn_settings_tab(
     });
 }
 
-pub fn render_owner_tab(
+pub fn render_admin_tab(
     state: &mut TechUiState,
     ui: &mut egui::Ui,
     tech_snap: &TechState,
     tech_tx: &mpsc::UnboundedSender<TechCommand>,
 ) {
-    if !tech_snap.relay_status.as_ref().is_some_and(|r| r.is_owner) {
-        ui.label(RichText::new("Owner access requires OWNER_EMAILS authorization on the server.").color(AMBER_TEXT));
+    if !tech_snap.relay_status.as_ref().is_some_and(|r| r.is_admin) {
+        ui.label(RichText::new("Admin access requires ADMIN_EMAILS authorization on the server.").color(AMBER_TEXT));
         return;
     }
 
     card_frame(ui, BG_CARD, BORDER_SUBTLE, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("Instance Owner Dashboard")
+                RichText::new("Instance Admin Dashboard")
                     .font(FontId::proportional(16.0))
                     .strong()
                     .color(TEXT_PRIMARY),
             );
-            badge(ui, "OWNER_EMAILS Authorized", AMBER_SOFT, AMBER_TEXT);
-            ui.add_enabled_ui(!tech_snap.owner_busy, |ui| {
+            badge(ui, "ADMIN_EMAILS Authorized", AMBER_SOFT, AMBER_TEXT);
+            ui.add_enabled_ui(!tech_snap.admin_busy, |ui| {
                 if secondary_btn(ui, "Refresh Overview").clicked() {
-                    let _ = tech_tx.send(TechCommand::RefreshOwnerOverview);
+                    let _ = tech_tx.send(TechCommand::RefreshAdminOverview);
                 }
             });
         });
-        if let Some(err) = &tech_snap.owner_error {
+        if let Some(err) = &tech_snap.admin_error {
             ui.add_space(4.0);
             ui.label(RichText::new(err).size(12.0).color(RED_TEXT));
         }
-        if let Some(ov) = &tech_snap.owner_stats {
+        if let Some(ov) = &tech_snap.admin_stats {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 badge(
@@ -1401,8 +1401,8 @@ pub fn render_owner_tab(
             });
         } else {
             ui.add_space(6.0);
-            if secondary_btn(ui, "Load Owner Stats").clicked() {
-                let _ = tech_tx.send(TechCommand::RefreshOwnerOverview);
+            if secondary_btn(ui, "Load Admin Stats").clicked() {
+                let _ = tech_tx.send(TechCommand::RefreshAdminOverview);
             }
         }
     });
@@ -1416,12 +1416,12 @@ pub fn render_owner_tab(
                 .color(TEXT_PRIMARY),
         );
         ui.add_space(4.0);
-        if let Some(ov) = &tech_snap.owner_stats {
+        if let Some(ov) = &tech_snap.admin_stats {
             ui.label(
                 RichText::new(format!(
                     "Current source: {} {}",
-                    ov.owner_relay_source,
-                    ov.owner_relay_key_id
+                    ov.admin_relay_source,
+                    ov.admin_relay_key_id
                         .as_deref()
                         .map(|k| format!("({k})"))
                         .unwrap_or_default()
@@ -1431,17 +1431,17 @@ pub fn render_owner_tab(
             );
         }
         ui.add_space(6.0);
-        ui.add_enabled_ui(!tech_snap.owner_busy, |ui| {
+        ui.add_enabled_ui(!tech_snap.admin_busy, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if primary_btn(ui, "Use My Personal TURN Key", EMERALD).clicked() {
-                    let _ = tech_tx.send(TechCommand::ConfigureOwnerInstanceTurn {
+                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
                         action: "use_my_turn".into(),
                         turn_key_id: None,
                         turn_api_token: None,
                     });
                 }
                 if secondary_btn(ui, "Clear Stored Instance TURN").clicked() {
-                    let _ = tech_tx.send(TechCommand::ConfigureOwnerInstanceTurn {
+                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
                         action: "clear".into(),
                         turn_key_id: None,
                         turn_api_token: None,
@@ -1451,32 +1451,32 @@ pub fn render_owner_tab(
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_turn_key_draft)
+                    egui::TextEdit::singleline(&mut state.admin_turn_key_draft)
                         .desired_width(180.0)
                         .hint_text("Instance TURN Key ID"),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_turn_token_draft)
+                    egui::TextEdit::singleline(&mut state.admin_turn_token_draft)
                         .password(true)
                         .desired_width(210.0)
                         .hint_text("Instance TURN API Token"),
                 );
                 if primary_btn(ui, "Save Instance TURN", SKY).clicked()
-                    && !state.owner_turn_key_draft.trim().is_empty()
-                    && !state.owner_turn_token_draft.trim().is_empty()
+                    && !state.admin_turn_key_draft.trim().is_empty()
+                    && !state.admin_turn_token_draft.trim().is_empty()
                 {
-                    let _ = tech_tx.send(TechCommand::ConfigureOwnerInstanceTurn {
+                    let _ = tech_tx.send(TechCommand::ConfigureAdminInstanceTurn {
                         action: "manual".into(),
-                        turn_key_id: Some(state.owner_turn_key_draft.trim().to_string()),
-                        turn_api_token: Some(state.owner_turn_token_draft.trim().to_string()),
+                        turn_key_id: Some(state.admin_turn_key_draft.trim().to_string()),
+                        turn_api_token: Some(state.admin_turn_token_draft.trim().to_string()),
                     });
-                    state.owner_turn_key_draft.clear();
-                    state.owner_turn_token_draft.clear();
+                    state.admin_turn_key_draft.clear();
+                    state.admin_turn_token_draft.clear();
                 }
             });
         });
 
-        if let Some(ov) = &tech_snap.owner_stats {
+        if let Some(ov) = &tech_snap.admin_stats {
             if let Some(guard) = &ov.external_id_guard {
                 ui.add_space(10.0);
                 ui.horizontal_wrapped(|ui| {
@@ -1492,7 +1492,7 @@ pub fn render_owner_tab(
                         .color(if guard.paused { AMBER_TEXT } else { TEXT_SECONDARY }),
                     );
                     if secondary_btn(ui, if guard.paused { "Reset Guard" } else { "Trip Pause" }).clicked() {
-                        let _ = tech_tx.send(TechCommand::OwnerExternalIdGuard(
+                        let _ = tech_tx.send(TechCommand::AdminExternalIdGuard(
                             if guard.paused { "reset" } else { "trip" }.into(),
                         ));
                     }
@@ -1536,45 +1536,45 @@ pub fn render_owner_tab(
         ui.add_space(2.0);
         ui.add(
             egui::Label::new(
-                RichText::new("Register specific user emails allowed to sign in as Technicians using Google, Microsoft, Apple, or DeskBridge Account. Owners listed in OWNER_EMAILS are always authorized.")
+                RichText::new("Register specific user emails allowed to sign in as Technicians using Google, Microsoft, Apple, or DeskBridge Account. Admins listed in ADMIN_EMAILS are always authorized.")
                     .size(12.0)
                     .color(TEXT_SECONDARY),
             )
             .wrap(),
         );
         ui.add_space(8.0);
-        ui.add_enabled_ui(!tech_snap.owner_busy, |ui| {
+        ui.add_enabled_ui(!tech_snap.admin_busy, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_tech_email_draft)
+                    egui::TextEdit::singleline(&mut state.admin_tech_email_draft)
                         .desired_width(220.0)
                         .hint_text("technician@company.com"),
                 );
                 ui.add(
-                    egui::TextEdit::singleline(&mut state.owner_tech_note_draft)
+                    egui::TextEdit::singleline(&mut state.admin_tech_note_draft)
                         .desired_width(180.0)
                         .hint_text("Optional label / note"),
                 );
                 if primary_btn(ui, "Register Email", EMERALD).clicked()
-                    && !state.owner_tech_email_draft.trim().is_empty()
+                    && !state.admin_tech_email_draft.trim().is_empty()
                 {
-                    let email = state.owner_tech_email_draft.trim().to_string();
-                    let note = state.owner_tech_note_draft.trim().to_string();
-                    let _ = tech_tx.send(TechCommand::OwnerRegisterTechnician {
+                    let email = state.admin_tech_email_draft.trim().to_string();
+                    let note = state.admin_tech_note_draft.trim().to_string();
+                    let _ = tech_tx.send(TechCommand::AdminRegisterTechnician {
                         email,
                         note: (!note.is_empty()).then_some(note),
                     });
-                    state.owner_tech_email_draft.clear();
-                    state.owner_tech_note_draft.clear();
+                    state.admin_tech_email_draft.clear();
+                    state.admin_tech_note_draft.clear();
                 }
             });
         });
 
-        if let Some(ov) = &tech_snap.owner_stats {
+        if let Some(ov) = &tech_snap.admin_stats {
             ui.add_space(8.0);
             if ov.authorized_technicians.is_empty() {
                 ui.label(
-                    RichText::new("No extra technician emails registered yet (only Owner emails can sign in).")
+                    RichText::new("No extra technician emails registered yet (only Admin emails can sign in).")
                         .size(11.5)
                         .color(TEXT_MUTED),
                 );
@@ -1593,7 +1593,7 @@ pub fn render_owner_tab(
                                 .color(TEXT_PRIMARY),
                         );
                         if secondary_btn(ui, "Remove").clicked() {
-                            let _ = tech_tx.send(TechCommand::OwnerRemoveTechnician(entry.email.clone()));
+                            let _ = tech_tx.send(TechCommand::AdminRemoveTechnician(entry.email.clone()));
                         }
                     });
                 }
