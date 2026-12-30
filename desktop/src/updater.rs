@@ -23,7 +23,7 @@ impl Default for UpdateStatus {
             min_version: "1.0.0".to_string(),
             update_available: false,
             update_required: false,
-            download_url: "https://support.kabronkline.com".to_string(),
+            download_url: crate::config::default_server_url(),
             release_page_url: "https://github.com/kabronkline/deskbridge/releases"
                 .to_string(),
         }

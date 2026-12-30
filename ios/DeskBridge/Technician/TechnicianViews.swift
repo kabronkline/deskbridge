@@ -159,7 +159,7 @@ public struct TechnicianLoginView: View {
                         Text("DeskBridge Portal URL")
                             .font(.caption)
                             .foregroundColor(DBTheme.textSecondary)
-                        TextField("https://support.kabronkline.com", text: $settings.serverURL)
+                        TextField(AppSettings.defaultServerURL, text: $settings.serverURL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .keyboardType(.URL)
@@ -192,7 +192,7 @@ public struct TechnicianLoginView: View {
                         SecureField("db_pat_... or desktop auth token", text: $manualTokenInput)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Text("Paste a DeskBridge Personal Access Token or token from support.kabronkline.com/desktop-auth.")
+                        Text("Paste a DeskBridge Personal Access Token or token from \(settings.normalizedServerURL)/desktop-auth.")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -699,9 +699,9 @@ private struct TechAccountTab: View {
 
                 Section("Legal & Privacy") {
                     HStack(spacing: 16) {
-                        Link("Terms of Use", destination: URL(string: "https://support.kabronkline.com/terms")!)
+                        Link("Terms of Use", destination: URL(string: "\(settings.normalizedServerURL)/terms") ?? URL(string: "\(AppSettings.defaultServerURL)/terms")!)
                             .font(.caption)
-                        Link("Privacy Policy", destination: URL(string: "https://support.kabronkline.com/privacy")!)
+                        Link("Privacy Policy", destination: URL(string: "\(settings.normalizedServerURL)/privacy") ?? URL(string: "\(AppSettings.defaultServerURL)/privacy")!)
                             .font(.caption)
                     }
                 }

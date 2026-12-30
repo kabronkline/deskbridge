@@ -33,6 +33,19 @@ fn default_max_upload_mb() -> u32 {
     2048
 }
 
+pub const FALLBACK_SERVER_URL: &str = "https://support.kabronkline.com";
+
+pub fn resolve_default_server_url(raw: Option<&str>) -> String {
+    let candidate = raw
+        .map(|s| s.trim().trim_end_matches('/'))
+        .filter(|s| !s.is_empty() && crate::launch::is_allowed_server_url(s));
+    candidate.unwrap_or(FALLBACK_SERVER_URL).to_string()
+}
+
+pub fn default_server_url() -> String {
+    resolve_default_server_url(option_env!("DESKBRIDGE_SERVER_URL"))
+}
+
 fn default_transport_mode() -> String {
     "auto".to_string()
 }
@@ -873,7 +886,7 @@ impl FileConfigStore {
             file_path,
             cipher,
             data: DesktopConfig {
-                server_url: "https://support.kabronkline.com".to_string(),
+                server_url: default_server_url(),
                 device_id: random_digits(9),
                 passcode: random_passcode(),
                 unattended_enabled: false,
@@ -897,7 +910,7 @@ impl FileConfigStore {
 
     fn load(&mut self) -> DesktopConfig {
         let defaults = DesktopConfig {
-            server_url: "https://support.kabronkline.com".to_string(),
+            server_url: default_server_url(),
             device_id: random_digits(9),
             passcode: random_passcode(),
             unattended_enabled: false,
@@ -1490,5 +1503,23 @@ mod tests {
         prefs.general.startup_tab = "invalid-tab".into();
         prefs.sanitize();
         assert_eq!(prefs.general.startup_tab, "guest");
+    }
+
+    #[test]
+    fn resolve_default_server_url_accepts_https_override_and_rejects_unsafe_values() {
+        assert_eq!(
+            resolve_default_server_url(Some(" https://support.example.com/ ")),
+            "https://support.example.com"
+        );
+        assert_eq!(
+            resolve_default_server_url(Some("http://127.0.0.1:8787/")),
+            "http://127.0.0.1:8787"
+        );
+        assert_eq!(
+            resolve_default_server_url(Some("http://insecure.example.com")),
+            FALLBACK_SERVER_URL
+        );
+        assert_eq!(resolve_default_server_url(Some("")), FALLBACK_SERVER_URL);
+        assert_eq!(resolve_default_server_url(None), FALLBACK_SERVER_URL);
     }
 }

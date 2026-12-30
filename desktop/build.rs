@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=DESKBRIDGE_SERVER_URL");
     #[cfg(target_os = "windows")]
     {
         let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();

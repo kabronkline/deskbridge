@@ -33,7 +33,7 @@ public final class GuestSessionController: ObservableObject {
     @Published public var sharedFiles: [URL] = []
 
     // Optional In-App Guided Web Co-Browser state
-    @Published public var webURLString = "https://support.kabronkline.com"
+    @Published public var webURLString = AppSettings.defaultServerURL
     public weak var guidedWebView: WKWebView?
 
     public let pipController = PipGuidanceController()

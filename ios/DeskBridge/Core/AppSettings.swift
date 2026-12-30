@@ -23,7 +23,16 @@ public enum AppRoleMode: String, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 public final class AppSettings: ObservableObject {
-    public static let defaultServerURL = "https://support.kabronkline.com"
+    public static var defaultServerURL: String {
+        if let raw = Bundle.main.object(forInfoDictionaryKey: "DESKBRIDGE_SERVER_URL") as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !trimmed.isEmpty && CodeUtils.isSafeServerURL(trimmed) {
+                return trimmed
+            }
+        }
+        return "https://support.kabronkline.com"
+    }
 
     private enum Keys {
         static let serverURL = "db_server_url"

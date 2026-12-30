@@ -961,9 +961,12 @@ pub fn render_turn_settings_tab(
         ui.label(RichText::new("Server Endpoint").strong().color(TEXT_PRIMARY));
         ui.add_space(4.0);
         ui.label(
-            RichText::new("Keep https://support.kabronkline.com unless self-hosting DeskBridge.")
-                .size(12.0)
-                .color(TEXT_MUTED),
+            RichText::new(format!(
+                "Default server: {} (override only when self-hosting DeskBridge).",
+                crate::config::default_server_url()
+            ))
+            .size(12.0)
+            .color(TEXT_MUTED),
         );
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {

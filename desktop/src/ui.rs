@@ -1490,8 +1490,7 @@ impl UiModel {
                 ui.horizontal(|ui| {
                     if secondary_btn(ui, "Reset Defaults").clicked() {
                         self.settings_draft = DesktopPreferences::default();
-                        self.settings_server_url_draft =
-                            "https://support.kabronkline.com".to_string();
+                        self.settings_server_url_draft = crate::config::default_server_url();
                         self.mount_form_error = None;
                         self.set_toast("Defaults loaded — click Save & Apply");
                     }
@@ -2481,7 +2480,7 @@ impl UiModel {
                         .desired_width(320.0),
                 );
                 if secondary_btn(ui, "Reset Default").clicked() {
-                    self.settings_server_url_draft = "https://support.kabronkline.com".to_string();
+                    self.settings_server_url_draft = crate::config::default_server_url();
                 }
             });
             ui.add_space(6.0);

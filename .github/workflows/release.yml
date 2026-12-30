@@ -95,6 +95,8 @@ jobs:
 
       - name: Build Pure Rust macOS release binaries (arm64 & x86_64) & run tests
         shell: bash
+        env:
+          DESKBRIDGE_SERVER_URL: ${{ vars.DESKBRIDGE_SERVER_URL }}
         run: bash desktop/scripts/ci-build.sh
 
       - name: Package, sign, notarize, staple, and verify macOS DMGs & ZIPs (< 10 MB)
@@ -275,6 +277,7 @@ jobs:
         shell: bash
         env:
           PREFETCH_TRUSTED_SIGNING: ${{ secrets.AZURE_ENDPOINT != '' }}
+          DESKBRIDGE_SERVER_URL: ${{ vars.DESKBRIDGE_SERVER_URL }}
         run: |
           set -euo pipefail
           if ! command -v makensis >/dev/null 2>&1 && [ ! -f "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
@@ -305,9 +308,12 @@ jobs:
           AZURE_CODE_SIGNING_ACCOUNT: ${{ secrets.AZURE_CODE_SIGNING_ACCOUNT }}
           AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
           AZURE_PUBLISHER_NAME: ${{ secrets.AZURE_PUBLISHER_NAME }}
+          DESKBRIDGE_SERVER_URL: ${{ vars.DESKBRIDGE_SERVER_URL }}
         run: |
           set -euo pipefail
           VERSION="${RELEASE_TAG#v}"
+          PORTAL_URL="${DESKBRIDGE_SERVER_URL:-https://support.kabronkline.com}"
+          PORTAL_URL="${PORTAL_URL%/}"
           mkdir -p desktop/release
           BUILT_EXE="desktop/target/x86_64-pc-windows-msvc/release/DeskBridge.exe"
           PORTABLE_EXE="desktop/release/DeskBridge-Portable-${VERSION}-win-x64.exe"
@@ -321,7 +327,7 @@ jobs:
           # Sign DeskBridge.exe first so both Portable and the exe inside Setup NSIS are Authenticode signed
           if [ "$HAS_AZURE" = true ]; then
             echo "Mode A: Signing DeskBridge.exe with Microsoft Azure Trusted Signing"
-            TARGET_EXE="$BUILT_EXE" pwsh -NoProfile -NonInteractive -Command '
+            TARGET_EXE="$BUILT_EXE" PORTAL_URL="$PORTAL_URL" pwsh -NoProfile -NonInteractive -Command '
               $ErrorActionPreference = "Stop"
               if (-not (Get-Module -ListAvailable -Name TrustedSigning | Where-Object { $_.Version -ge [version]"0.5.0" })) {
                 try { Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null } catch {}
@@ -337,7 +343,7 @@ jobs:
                 -TimestampDigest "SHA256" `
                 -FileDigest "SHA256" `
                 -Description "DeskBridge Remote Desktop Support" `
-                -DescriptionUrl "https://support.kabronkline.com" `
+                -DescriptionUrl $env:PORTAL_URL `
                 -Files $exe
             '
           elif [ -n "${WIN_CSC_LINK:-}" ] && [ -n "${WIN_CSC_KEY_PASSWORD:-}" ]; then
@@ -347,7 +353,7 @@ jobs:
             node -e 'const fs=require("fs"); fs.writeFileSync(process.argv[1], Buffer.from(process.env.WIN_CSC_LINK.replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, ""), "base64"));' "$PFX_UNIX"
             SIGNTOOL="$(ls -1 "/c/Program Files (x86)/Windows Kits/10/bin/"*"/x64/signtool.exe" 2>/dev/null | sort -V | tail -n 1 || true)"
             [ -n "$SIGNTOOL" ] || { echo "ERROR: signtool.exe not found"; exit 1; }
-            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support" /du "https://support.kabronkline.com" "$(cygpath -w "$BUILT_EXE")"
+            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support" /du "$PORTAL_URL" "$(cygpath -w "$BUILT_EXE")"
           fi
 
           cp "$BUILT_EXE" "$PORTABLE_EXE"
@@ -362,7 +368,7 @@ jobs:
           # Sign Setup NSIS installer
           if [ "$HAS_AZURE" = true ]; then
             echo "Mode A: Signing Setup installer with Microsoft Azure Trusted Signing"
-            TARGET_SETUP="$SETUP_EXE" pwsh -NoProfile -NonInteractive -Command '
+            TARGET_SETUP="$SETUP_EXE" PORTAL_URL="$PORTAL_URL" pwsh -NoProfile -NonInteractive -Command '
               $ErrorActionPreference = "Stop"
               Import-Module TrustedSigning
               $setup = (Resolve-Path $env:TARGET_SETUP).Path
@@ -374,7 +380,7 @@ jobs:
                 -TimestampDigest "SHA256" `
                 -FileDigest "SHA256" `
                 -Description "DeskBridge Remote Desktop Support Installer" `
-                -DescriptionUrl "https://support.kabronkline.com" `
+                -DescriptionUrl $env:PORTAL_URL `
                 -Files $setup
             '
             echo "win_sign_mode=azure" >> "$GITHUB_OUTPUT"
@@ -382,7 +388,7 @@ jobs:
             PFX_UNIX="$(cygpath -u "$RUNNER_TEMP")/win-sign.pfx"
             PFX_WIN="$(cygpath -w "$PFX_UNIX")"
             SIGNTOOL="$(ls -1 "/c/Program Files (x86)/Windows Kits/10/bin/"*"/x64/signtool.exe" 2>/dev/null | sort -V | tail -n 1 || true)"
-            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support Installer" /du "https://support.kabronkline.com" "$(cygpath -w "$SETUP_EXE")"
+            MSYS_NO_PATHCONV=1 "$SIGNTOOL" sign /f "$PFX_WIN" /p "$WIN_CSC_KEY_PASSWORD" /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d "DeskBridge Remote Desktop Support Installer" /du "$PORTAL_URL" "$(cygpath -w "$SETUP_EXE")"
             rm -f "$PFX_UNIX"
             echo "win_sign_mode=pfx" >> "$GITHUB_OUTPUT"
           else
@@ -499,8 +505,11 @@ jobs:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           MAC_SIGNED: ${{ needs.build-mac.outputs.mac_signed }}
           WIN_SIGN_MODE: ${{ needs.build-win.outputs.win_sign_mode }}
+          DESKBRIDGE_SERVER_URL: ${{ vars.DESKBRIDGE_SERVER_URL }}
         run: |
           ls -lh artifacts
+          PORTAL_URL="${DESKBRIDGE_SERVER_URL:-https://support.kabronkline.com}"
+          PORTAL_URL="${PORTAL_URL%/}"
           if [ "${MAC_SIGNED:-}" = "true" ]; then
             MAC_DESC="macOS (Apple Silicon & Intel — Apple Developer ID Signed & Notarized by Kabron Kline, Team 7T43UAX458)"
           else
@@ -519,7 +528,7 @@ jobs:
           esac
           NOTES_FILE="release-notes.md"
           rm -f "$NOTES_FILE"
-          printf "DeskBridge cross-platform remote desktop support clients for %s and %s, plus full source archives and SHA-512 checksums.\n\nPortal: https://support.kabronkline.com\nVerification & Source: https://support.kabronkline.com/security\n\n### SHA512SUMS.txt\n\`\`\`\n%s\n\`\`\`\n" "$MAC_DESC" "$WIN_DESC" "$(cat artifacts/SHA512SUMS.txt)" > "$NOTES_FILE"
+          printf "DeskBridge cross-platform remote desktop support clients for %s and %s, plus full source archives and SHA-512 checksums.\n\nPortal: %s\nDocumentation & Source: %s/docs\n\n### SHA512SUMS.txt\n\`\`\`\n%s\n\`\`\`\n" "$MAC_DESC" "$WIN_DESC" "$PORTAL_URL" "$PORTAL_URL" "$(cat artifacts/SHA512SUMS.txt)" > "$NOTES_FILE"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --title "DeskBridge $RELEASE_TAG" --notes-file "$NOTES_FILE"
