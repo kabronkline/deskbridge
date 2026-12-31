@@ -749,6 +749,12 @@ pub enum TechCommand {
         shell: Option<String>,
     },
     ClearActiveError,
+    StartDesktopAuthPoll {
+        server_url: String,
+        state: String,
+        verifier: String,
+    },
+    CancelDesktopAuthPoll,
     // AI Harness & MCP Setup
     RefreshMcpData,
     TestMcpHealth,
@@ -1302,6 +1308,21 @@ pub fn spawn_tech_backend(
         let mut active_cancel: Option<watch::Sender<bool>> = None;
         let mut active_tx: Option<mpsc::UnboundedSender<TechAction>> = None;
         let mut active_handle: Option<tokio::task::JoinHandle<()>> = None;
+        let mut auth_poll_cancel: Option<watch::Sender<bool>> = None;
+        let mut auth_poll_handle: Option<tokio::task::JoinHandle<()>> = None;
+
+        async fn stop_auth_poll(
+            cancel_opt: &mut Option<watch::Sender<bool>>,
+            handle_opt: &mut Option<tokio::task::JoinHandle<()>>,
+        ) {
+            if let Some(c) = cancel_opt.take() {
+                let _ = c.send(true);
+            }
+            if let Some(h) = handle_opt.take() {
+                h.abort();
+                let _ = timeout(Duration::from_millis(50), h).await;
+            }
+        }
 
         async fn stop_viewer(
             cancel_opt: &mut Option<watch::Sender<bool>>,
@@ -1324,6 +1345,93 @@ pub fn spawn_tech_backend(
             match cmd {
                 TechCommand::RefreshAccount => {
                     fetch_account_snapshot(&ctx, &client).await;
+                }
+
+                TechCommand::StartDesktopAuthPoll {
+                    server_url,
+                    state,
+                    verifier,
+                } => {
+                    stop_auth_poll(&mut auth_poll_cancel, &mut auth_poll_handle).await;
+                    let (cancel_tx, mut cancel_rx) = watch::channel(false);
+                    auth_poll_cancel = Some(cancel_tx);
+                    let poll_ctx = Arc::clone(&ctx);
+                    let poll_client = client.clone();
+                    auth_poll_handle = Some(tokio::spawn(async move {
+                        #[derive(Deserialize)]
+                        struct DesktopPollRes {
+                            #[serde(default)]
+                            ready: bool,
+                            #[serde(default)]
+                            token: Option<String>,
+                        }
+
+                        let base = server_url.trim_end_matches('/').to_string();
+                        let poll_url = format!("{base}/api/auth/desktop-poll");
+                        let deadline = Instant::now() + Duration::from_secs(600);
+
+                        while Instant::now() < deadline {
+                            tokio::select! {
+                                _ = tokio::time::sleep(Duration::from_millis(1500)) => {}
+                                _ = cancel_rx.changed() => {
+                                    if *cancel_rx.borrow() {
+                                        return;
+                                    }
+                                }
+                            }
+                            if *cancel_rx.borrow() {
+                                return;
+                            }
+                            if !poll_ctx.store.get().technician_token.trim().is_empty() {
+                                return;
+                            }
+                            let req = poll_client
+                                .post(&poll_url)
+                                .timeout(Duration::from_secs(10))
+                                .json(&serde_json::json!({
+                                    "state": &state,
+                                    "verifier": &verifier,
+                                }))
+                                .send();
+                            let resp = tokio::select! {
+                                res = req => res,
+                                _ = cancel_rx.changed() => {
+                                    if *cancel_rx.borrow() {
+                                        return;
+                                    }
+                                    continue;
+                                }
+                            };
+                            match resp {
+                                Ok(r) if r.status().is_success() => {
+                                    if let Ok(parsed) = r.json::<DesktopPollRes>().await {
+                                        if parsed.ready {
+                                            if let Some(token) = parsed.token.filter(|t| !t.trim().is_empty()) {
+                                                if let Some(proxy) = &poll_ctx.proxy {
+                                                    let _ = proxy.send_event(AppEvent::DesktopAuthCompleted {
+                                                        token,
+                                                        state: state.clone(),
+                                                    });
+                                                }
+                                                return;
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(r) if matches!(r.status().as_u16(), 404 | 405 | 410 | 501) => {
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                        if let Some(proxy) = &poll_ctx.proxy {
+                            let _ = proxy.send_event(AppEvent::DesktopAuthPollEnded { state });
+                        }
+                    }));
+                }
+
+                TechCommand::CancelDesktopAuthPoll => {
+                    stop_auth_poll(&mut auth_poll_cancel, &mut auth_poll_handle).await;
                 }
 
                 TechCommand::RefreshSessions => {

@@ -56,6 +56,13 @@ pub enum AppEvent {
     RemoteOverlay(crate::overlay::OverlayEvent),
     RetryTray,
     ForwardArgs(Vec<String>),
+    DesktopAuthCompleted {
+        token: String,
+        state: String,
+    },
+    DesktopAuthPollEnded {
+        state: String,
+    },
     CheckClipboard,
     UnattendedJoin {
         code: String,

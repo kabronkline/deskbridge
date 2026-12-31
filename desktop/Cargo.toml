@@ -1,6 +1,6 @@
 [package]
 name = "deskbridge"
-version = "2.2.1"
+version = "2.2.2"
 description = "DeskBridge Cross-Platform Remote Support Desktop App (macOS & Windows)"
 authors = ["Kabron Kline"]
 edition = "2021"
@@ -105,9 +105,19 @@ core-graphics = { version = "0.24", features = ["highsierra"] }
 core-foundation = "0.10"
 keyring = { version = "3", features = ["apple-native"] }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSObject"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSAppleEventDescriptor",
+  "NSAppleEventManager",
+  "NSArray",
+  "NSGeometry",
+  "NSObject",
+  "NSString",
+  "NSURL",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "NSApplication",
   "NSWindow",
   "NSView",
   "NSColor",

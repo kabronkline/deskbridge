@@ -14,9 +14,12 @@ use crate::ui::{
     EMERALD_SOFT, EMERALD_TEXT, INDIGO, RED, RED_SOFT, RED_TEXT, SKY, TEXT_MUTED, TEXT_PRIMARY,
     TEXT_SECONDARY,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use egui::{
     Align, Color32, CornerRadius, FontId, Key, PointerButton, Pos2, Rect, RichText, Stroke, Vec2,
 };
+use rand::RngCore;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -56,10 +59,50 @@ pub enum TechToolMode {
     Rect,
 }
 
+#[derive(Debug, Clone)]
+pub struct PendingDesktopAuth {
+    pub nonce: String,
+    pub created_at: Instant,
+    pub polling: bool,
+}
+
+pub fn build_desktop_auth_pkce() -> (String, String, String) {
+    let nonce = crate::legal::generate_nonce_hex();
+    let mut verifier_bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+    let verifier = B64URL.encode(verifier_bytes);
+    let challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
+    (nonce, verifier, challenge)
+}
+
+pub fn start_browser_sign_in(
+    state: &mut TechUiState,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+    base_url: &str,
+    login_path: &str,
+) {
+    let (nonce, verifier, challenge) = build_desktop_auth_pkce();
+    state.pending_auth_state = Some(PendingDesktopAuth {
+        nonce: nonce.clone(),
+        created_at: Instant::now(),
+        polling: true,
+    });
+    let _ = tech_tx.send(TechCommand::StartDesktopAuthPoll {
+        server_url: base_url.to_string(),
+        state: nonce.clone(),
+        verifier,
+    });
+    let auth_url = format!(
+        "{base_url}{login_path}?desktop=1&desktop_state={nonce}&desktop_challenge={challenge}"
+    );
+    let _ = open::that(&auth_url);
+}
+
 pub struct TechUiState {
     pub console_tab: TechConsoleTab,
     pub last_seen_token: Option<String>,
-    pub pending_auth_state: Option<(String, Instant)>,
+    pub pending_auth_state: Option<PendingDesktopAuth>,
+    pub last_completed_auth: Option<(String, String, Instant)>,
     pub last_sessions_poll: Instant,
     pub was_in_viewer: bool,
     pub is_fullscreen: bool,
@@ -123,6 +166,7 @@ impl Default for TechUiState {
             console_tab: TechConsoleTab::Sessions,
             last_seen_token: None,
             pending_auth_state: None,
+            last_completed_auth: None,
             last_sessions_poll: Instant::now() - Duration::from_secs(10),
             was_in_viewer: false,
             is_fullscreen: false,
@@ -364,6 +408,8 @@ pub fn render_technician_console(
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if primary_btn(ui, "Confirm Sign-In", EMERALD).clicked() {
+                    let _ = tech_tx.send(TechCommand::CancelDesktopAuthPoll);
+                    state.pending_auth_state = None;
                     let _ = cmd_tx.send(UiCommand::UpdateConfig(ConfigPatch {
                         technician_token: Some(tok),
                         ..Default::default()
@@ -421,29 +467,15 @@ pub fn render_technician_console(
             );
             ui.add_space(14.0);
             ui.horizontal_wrapped(|ui| {
-                if primary_btn(ui, "Sign in / Create Account", EMERALD).clicked() {
-                    let nonce = crate::legal::generate_nonce_hex();
-                    state.pending_auth_state = Some((nonce.clone(), Instant::now()));
-                    let auth_url = format!("{base_url}/login/account?desktop=1&desktop_state={nonce}");
-                    let _ = open::that(&auth_url);
-                }
-                if primary_btn(ui, "Sign in with Apple", Color32::from_rgb(30, 34, 42)).clicked() {
-                    let nonce = crate::legal::generate_nonce_hex();
-                    state.pending_auth_state = Some((nonce.clone(), Instant::now()));
-                    let auth_url = format!("{base_url}/login/apple?desktop=1&desktop_state={nonce}");
-                    let _ = open::that(&auth_url);
-                }
-                if primary_btn(ui, "Sign in with Google", INDIGO).clicked() {
-                    let nonce = crate::legal::generate_nonce_hex();
-                    state.pending_auth_state = Some((nonce.clone(), Instant::now()));
-                    let auth_url = format!("{base_url}/login?desktop=1&desktop_state={nonce}");
-                    let _ = open::that(&auth_url);
-                }
-                if primary_btn(ui, "Sign in with Microsoft", SKY).clicked() {
-                    let nonce = crate::legal::generate_nonce_hex();
-                    state.pending_auth_state = Some((nonce.clone(), Instant::now()));
-                    let auth_url = format!("{base_url}/login/microsoft?desktop=1&desktop_state={nonce}");
-                    let _ = open::that(&auth_url);
+                for (label, login_path, color) in [
+                    ("Sign in / Create Account", "/login/account", EMERALD),
+                    ("Sign in with Apple", "/login/apple", Color32::from_rgb(30, 34, 42)),
+                    ("Sign in with Google", "/login", INDIGO),
+                    ("Sign in with Microsoft", "/login/microsoft", SKY),
+                ] {
+                    if primary_btn(ui, label, color).clicked() {
+                        start_browser_sign_in(state, tech_tx, base_url, login_path);
+                    }
                 }
                 let console_url = format!("{base_url}/console");
                 if secondary_btn(ui, "Web Console (Optional)").clicked() {
@@ -463,10 +495,40 @@ pub fn render_technician_console(
                 }
             });
 
+            if let Some((created_at, polling)) = state
+                .pending_auth_state
+                .as_ref()
+                .map(|p| (p.created_at, p.polling))
+            {
+                if created_at.elapsed() < Duration::from_secs(900) {
+                    ui.add_space(10.0);
+                    let mut cancel_clicked = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if polling {
+                            ui.spinner();
+                        }
+                        ui.label(
+                            RichText::new("Finish signing in inside your browser — DeskBridge will refresh automatically.")
+                                .size(12.5)
+                                .color(TEXT_SECONDARY),
+                        );
+                        if secondary_btn(ui, "Cancel").clicked() {
+                            cancel_clicked = true;
+                        }
+                    });
+                    if cancel_clicked {
+                        state.pending_auth_state = None;
+                        let _ = tech_tx.send(TechCommand::CancelDesktopAuthPoll);
+                    }
+                } else {
+                    state.pending_auth_state = None;
+                }
+            }
+
             if state.show_token_paste {
                 ui.add_space(10.0);
                 ui.label(
-                    RichText::new("If browser deep-link deskbridge://auth didn't open automatically (portable EXE), paste the token from the sign-in page:")
+                    RichText::new("If browser deep-link deskbridge://auth didn't return automatically, paste the token from the sign-in page:")
                         .size(12.0)
                         .color(TEXT_MUTED),
                 );
@@ -481,6 +543,8 @@ pub fn render_technician_console(
                     if primary_btn(ui, "Save Token", EMERALD).clicked() {
                         let tok = state.token_paste_draft.trim().to_string();
                         if !tok.is_empty() {
+                            let _ = tech_tx.send(TechCommand::CancelDesktopAuthPoll);
+                            state.pending_auth_state = None;
                             let _ = cmd_tx.send(UiCommand::UpdateConfig(ConfigPatch {
                                 technician_token: Some(tok),
                                 ..Default::default()
@@ -535,6 +599,9 @@ pub fn render_technician_console(
                     let _ = open::that(format!("{base_url}/console"));
                 }
                 if secondary_btn(ui, "Sign Out").clicked() {
+                    let _ = tech_tx.send(TechCommand::CancelDesktopAuthPoll);
+                    state.pending_auth_state = None;
+                    state.last_completed_auth = None;
                     let _ = cmd_tx.send(UiCommand::UpdateConfig(ConfigPatch {
                         technician_token: Some(String::new()),
                         ..Default::default()
@@ -2848,5 +2915,18 @@ mod tests {
             });
             assert!(!out.shapes.is_empty());
         }
+    }
+
+    #[test]
+    fn desktop_auth_pkce_generates_valid_nonce_verifier_and_sha256_challenge() {
+        let (nonce, verifier, challenge) = build_desktop_auth_pkce();
+        assert_eq!(nonce.len(), 32);
+        assert!(nonce.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(verifier.len() >= 43);
+        assert!(verifier
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        let expected_challenge = B64URL.encode(Sha256::digest(verifier.as_bytes()));
+        assert_eq!(challenge, expected_challenge);
     }
 }

@@ -10,6 +10,7 @@ mod hdr;
 mod input;
 mod launch;
 mod legal;
+mod mac_open;
 mod overlay;
 mod p2p;
 mod protocol;
@@ -250,6 +251,7 @@ impl DeskBridgeApp {
     }
 
     fn focus_main_window(&mut self) {
+        mac_open::activate_app();
         if let Some(mw) = &mut self.main_win {
             mw.window.set_minimized(false);
             mw.set_visible(true);
@@ -345,6 +347,68 @@ impl DeskBridgeApp {
         }
     }
 
+    fn handle_desktop_auth_token(
+        &mut self,
+        token: String,
+        state: Option<String>,
+        from_poll: bool,
+    ) {
+        let already_completed = self
+            .model
+            .tech_ui
+            .last_completed_auth
+            .as_ref()
+            .is_some_and(|(prev_state, prev_tok, ts)| {
+                ts.elapsed() < Duration::from_secs(300)
+                    && (prev_tok == &token
+                        || state.as_deref().is_some_and(|s| s == prev_state.as_str()))
+            });
+
+        if already_completed {
+            self.model.tab = ActiveTab::Technician;
+            self.model.show_settings = false;
+            self.model.show_diagnostics = false;
+            self.focus_main_window();
+            return;
+        }
+
+        let matched = self
+            .model
+            .tech_ui
+            .pending_auth_state
+            .as_ref()
+            .map(|pending| {
+                pending.created_at.elapsed() < Duration::from_secs(900)
+                    && state.as_deref() == Some(pending.nonce.as_str())
+            })
+            .unwrap_or(false);
+
+        if matched {
+            self.model.tech_ui.pending_auth_state = None;
+            if let Some(st) = state {
+                self.model.tech_ui.last_completed_auth = Some((st, token.clone(), Instant::now()));
+            }
+            self.model.pending_auth_token = None;
+            let _ = self.tech_cmd_tx.send(TechCommand::CancelDesktopAuthPoll);
+            let _ = self.cmd_tx.send(UiCommand::UpdateConfig(
+                crate::config::ConfigPatch {
+                    technician_token: Some(token),
+                    ..Default::default()
+                },
+            ));
+            self.model.set_toast("Signed in");
+        } else if !from_poll {
+            self.model.pending_auth_token = Some(token);
+        } else {
+            return;
+        }
+
+        self.model.tab = ActiveTab::Technician;
+        self.model.show_settings = false;
+        self.model.show_diagnostics = false;
+        self.focus_main_window();
+    }
+
     fn apply_parsed_launch(&mut self, parsed: ParsedLaunch, focus_if_idle: bool) -> bool {
         if parsed.takeover_quit {
             let _ = self.cmd_tx.send(UiCommand::Disconnect {
@@ -354,31 +418,7 @@ impl DeskBridgeApp {
             return false;
         }
         if let Some(tok) = parsed.auth_token {
-            let matched = self
-                .model
-                .tech_ui
-                .pending_auth_state
-                .as_ref()
-                .map(|(expected, ts)| {
-                    ts.elapsed() < Duration::from_secs(900)
-                        && parsed.auth_state.as_deref() == Some(expected.as_str())
-                })
-                .unwrap_or(false);
-            if matched {
-                self.model.tech_ui.pending_auth_state = None;
-                self.model.pending_auth_token = None;
-                let _ = self.cmd_tx.send(UiCommand::UpdateConfig(
-                    crate::config::ConfigPatch {
-                        technician_token: Some(tok),
-                        ..Default::default()
-                    },
-                ));
-                self.model.set_toast("Signed in");
-            } else {
-                self.model.pending_auth_token = Some(tok);
-            }
-            self.model.tab = ActiveTab::Technician;
-            self.focus_main_window();
+            self.handle_desktop_auth_token(tok, parsed.auth_state, false);
             return false;
         }
         if let Some(join) = parsed.join {
@@ -477,6 +517,7 @@ impl DeskBridgeApp {
 
 impl ApplicationHandler<AppEvent> for DeskBridgeApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        mac_open::install_open_handlers(self.proxy.clone());
         if self.main_win.is_none() {
             let (init_w, init_h) = if let Some(mon) = event_loop.primary_monitor() {
                 let s = mon.scale_factor().max(1.0);
@@ -665,6 +706,16 @@ impl ApplicationHandler<AppEvent> for DeskBridgeApp {
                     return;
                 }
                 self.apply_parsed_launch(parsed, true);
+            }
+            AppEvent::DesktopAuthCompleted { token, state } => {
+                self.handle_desktop_auth_token(token, Some(state), true);
+            }
+            AppEvent::DesktopAuthPollEnded { state } => {
+                if let Some(pending) = self.model.tech_ui.pending_auth_state.as_mut() {
+                    if pending.nonce == state {
+                        pending.polling = false;
+                    }
+                }
             }
             AppEvent::CheckClipboard => {
                 self.poll_clipboard_for_invite(true);
@@ -1008,6 +1059,7 @@ fn main() {
         }
     };
     let proxy = event_loop.create_proxy();
+    mac_open::install_open_handlers(proxy.clone());
 
     {
         let ipc_proxy = proxy.clone();
