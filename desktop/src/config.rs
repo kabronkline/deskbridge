@@ -1,6 +1,7 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -436,6 +437,8 @@ pub struct DesktopConfig {
     pub legal_signing_key: String,
     #[serde(default)]
     pub legal_consent: Option<StoredLegalConsent>,
+    #[serde(default)]
+    pub session_psks: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -514,6 +517,10 @@ struct DiskConfig {
     legal_signing_key_enc: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     legal_consent: Option<StoredLegalConsent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_psks: Option<HashMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_psks_enc: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -527,6 +534,7 @@ pub struct ConfigPatch {
     pub preferences: Option<DesktopPreferences>,
     pub legal_signing_key: Option<String>,
     pub legal_consent: Option<StoredLegalConsent>,
+    pub session_psks: Option<HashMap<String, String>>,
 }
 
 pub trait SecretCipher: Send + Sync {
@@ -785,6 +793,27 @@ impl ConfigStore {
         self.inner.lock().expect("config lock").rotate_passcode()
     }
 
+    pub fn save_session_psk(&self, code: &str, psk: &str) {
+        self.inner
+            .lock()
+            .expect("config lock")
+            .save_session_psk(code, psk);
+    }
+
+    pub fn remove_session_psk(&self, code: &str) {
+        self.inner
+            .lock()
+            .expect("config lock")
+            .remove_session_psk(code);
+    }
+
+    pub fn prune_session_psks(&self, keep_codes: &HashSet<String>) {
+        self.inner
+            .lock()
+            .expect("config lock")
+            .prune_session_psks(keep_codes);
+    }
+
     #[allow(dead_code)]
     pub fn apply_seed(&self, seed: ServiceSeedPayload) -> DesktopConfig {
         self.update(ConfigPatch {
@@ -797,6 +826,7 @@ impl ConfigStore {
             legal_signing_key: (!seed.legal_signing_key.trim().is_empty())
                 .then_some(seed.legal_signing_key),
             legal_consent: seed.legal_consent,
+            session_psks: None,
         })
     }
 }
@@ -894,6 +924,7 @@ impl FileConfigStore {
                 preferences: DesktopPreferences::default(),
                 legal_signing_key: crate::legal::generate_signing_key_b64(),
                 legal_consent: None,
+                session_psks: HashMap::new(),
             },
         };
         store.data = store.load();
@@ -918,6 +949,7 @@ impl FileConfigStore {
             preferences: DesktopPreferences::default(),
             legal_signing_key: crate::legal::generate_signing_key_b64(),
             legal_consent: None,
+            session_psks: HashMap::new(),
         };
 
         if let Ok(raw) = fs::read_to_string(&self.file_path) {
@@ -927,6 +959,9 @@ impl FileConfigStore {
                     self.try_decrypt("technicianToken", parsed.technician_token_enc.as_deref());
                 let decrypted_legal_key =
                     self.try_decrypt("legalSigningKey", parsed.legal_signing_key_enc.as_deref());
+                let decrypted_psks = self
+                    .try_decrypt("sessionPsks", parsed.session_psks_enc.as_deref())
+                    .and_then(|json| serde_json::from_str::<HashMap<String, String>>(&json).ok());
 
                 let pass_decrypt_failed = parsed.passcode_enc.is_some()
                     && decrypted_pass.is_none()
@@ -964,6 +999,19 @@ impl FileConfigStore {
                 let mut prefs = parsed.preferences.unwrap_or_default();
                 prefs.sanitize();
 
+                let raw_session_psks = decrypted_psks
+                    .or_else(|| parsed.session_psks.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(code, psk)| {
+                        let clean = crate::protocol::normalize_session_code(&code);
+                        let trimmed = psk.trim().to_string();
+                        (crate::protocol::is_valid_session_code(&clean)
+                            && crate::e2ee::is_valid_session_psk(Some(&trimmed)))
+                        .then_some((clean, trimmed))
+                    })
+                    .collect::<HashMap<_, _>>();
+
                 let merged = DesktopConfig {
                     server_url: parsed
                         .server_url
@@ -976,6 +1024,7 @@ impl FileConfigStore {
                     preferences: prefs,
                     legal_signing_key,
                     legal_consent: parsed.legal_consent,
+                    session_psks: raw_session_psks,
                 };
 
                 let has_plaintext = parsed.passcode.is_some()
@@ -984,7 +1033,12 @@ impl FileConfigStore {
                         .as_ref()
                         .map(|t| !t.is_empty())
                         .unwrap_or(false)
-                    || parsed.legal_signing_key.is_some();
+                    || parsed.legal_signing_key.is_some()
+                    || parsed
+                        .session_psks
+                        .as_ref()
+                        .map(|m| !m.is_empty())
+                        .unwrap_or(false);
                 let needs_enc = self.cipher.is_available()
                     && (has_plaintext
                         || missing_legal_key
@@ -992,7 +1046,9 @@ impl FileConfigStore {
                         || parsed.legal_signing_key_enc.is_none()
                         || pass_decrypt_failed
                         || (!merged.technician_token.is_empty()
-                            && parsed.technician_token_enc.is_none()));
+                            && parsed.technician_token_enc.is_none())
+                        || (!merged.session_psks.is_empty()
+                            && parsed.session_psks_enc.is_none()));
 
                 if needs_enc {
                     self.save_data(&merged);
@@ -1044,12 +1100,26 @@ impl FileConfigStore {
                 } else {
                     false
                 };
-                if tok_ok && legal_ok {
+                let psks_ok = if cfg.session_psks.is_empty() {
+                    self.cipher.delete("sessionPsks");
+                    true
+                } else if let Ok(psks_json) = serde_json::to_string(&cfg.session_psks) {
+                    if let Ok(psks_enc) = self.cipher.encrypt("sessionPsks", &psks_json) {
+                        disk.session_psks_enc = Some(psks_enc);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if tok_ok && legal_ok && psks_ok {
                     encrypted_ok = true;
                 } else {
                     disk.passcode_enc = None;
                     disk.technician_token_enc = None;
                     disk.legal_signing_key_enc = None;
+                    disk.session_psks_enc = None;
                 }
             }
         }
@@ -1064,6 +1134,9 @@ impl FileConfigStore {
             }
             if !cfg.legal_signing_key.is_empty() {
                 disk.legal_signing_key = Some(cfg.legal_signing_key.clone());
+            }
+            if !cfg.session_psks.is_empty() {
+                disk.session_psks = Some(cfg.session_psks.clone());
             }
         }
 
@@ -1102,6 +1175,9 @@ impl FileConfigStore {
             self.data.unattended_enabled = unattended;
         }
         if let Some(token) = patch.technician_token {
+            if token.trim().is_empty() {
+                self.data.session_psks.clear();
+            }
             self.data.technician_token = token;
         }
         if let Some(mut prefs) = patch.preferences {
@@ -1116,8 +1192,57 @@ impl FileConfigStore {
         if let Some(consent) = patch.legal_consent {
             self.data.legal_consent = Some(consent);
         }
+        if let Some(psks) = patch.session_psks {
+            self.data.session_psks = psks
+                .into_iter()
+                .filter_map(|(c, k)| {
+                    let clean = crate::protocol::normalize_session_code(&c);
+                    let trimmed = k.trim().to_string();
+                    (crate::protocol::is_valid_session_code(&clean)
+                        && crate::e2ee::is_valid_session_psk(Some(&trimmed)))
+                    .then_some((clean, trimmed))
+                })
+                .collect();
+        }
         self.save_data(&self.data);
         self.data.clone()
+    }
+
+    pub fn save_session_psk(&mut self, code: &str, psk: &str) {
+        let clean = crate::protocol::normalize_session_code(code);
+        let trimmed = psk.trim().to_string();
+        if !crate::protocol::is_valid_session_code(&clean)
+            || !crate::e2ee::is_valid_session_psk(Some(&trimmed))
+        {
+            return;
+        }
+        if self.data.session_psks.get(&clean).map(|s| s.as_str()) == Some(trimmed.as_str()) {
+            return;
+        }
+        if !self.data.session_psks.contains_key(&clean) && self.data.session_psks.len() >= 64 {
+            if let Some(oldest) = self.data.session_psks.keys().next().cloned() {
+                self.data.session_psks.remove(&oldest);
+            }
+        }
+        self.data.session_psks.insert(clean, trimmed);
+        self.save_data(&self.data);
+    }
+
+    pub fn remove_session_psk(&mut self, code: &str) {
+        let clean = crate::protocol::normalize_session_code(code);
+        if self.data.session_psks.remove(&clean).is_some() {
+            self.save_data(&self.data);
+        }
+    }
+
+    pub fn prune_session_psks(&mut self, keep_codes: &HashSet<String>) {
+        let before = self.data.session_psks.len();
+        self.data
+            .session_psks
+            .retain(|code, _| keep_codes.contains(code));
+        if self.data.session_psks.len() != before {
+            self.save_data(&self.data);
+        }
     }
 
     pub fn rotate_passcode(&mut self) -> DesktopConfig {
@@ -1521,5 +1646,50 @@ mod tests {
         );
         assert_eq!(resolve_default_server_url(Some("")), FALLBACK_SERVER_URL);
         assert_eq!(resolve_default_server_url(None), FALLBACK_SERVER_URL);
+    }
+
+    #[test]
+    fn persists_and_prunes_encrypted_session_psks_across_restarts() {
+        let path = temp_cfg_path("cfg-psks.json");
+        let psk1 = crate::e2ee::generate_session_psk();
+        let psk2 = crate::e2ee::generate_session_psk();
+
+        {
+            let mut store =
+                FileConfigStore::new(path.clone(), Box::new(MockCipher { available: true }));
+            store.save_session_psk("522-665", &psk1);
+            store.save_session_psk("123456", &psk2);
+            store.save_session_psk("bad", &psk1);
+            store.save_session_psk("999999", "too-short");
+            let cfg = store.get();
+            assert_eq!(cfg.session_psks.get("522665").map(String::as_str), Some(psk1.as_str()));
+            assert_eq!(cfg.session_psks.get("123456").map(String::as_str), Some(psk2.as_str()));
+            assert_eq!(cfg.session_psks.len(), 2);
+        }
+
+        // Raw file must store sessionPsksEnc, never plaintext PSK
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("sessionPsksEnc"));
+        assert!(!raw.contains(&psk1));
+
+        // Reloading simulates closing and reopening DeskBridge
+        let mut reloaded =
+            FileConfigStore::new(path.clone(), Box::new(MockCipher { available: true }));
+        assert_eq!(
+            reloaded.get().session_psks.get("522665").map(String::as_str),
+            Some(psk1.as_str())
+        );
+
+        let keep: HashSet<String> = ["522665".to_string()].into_iter().collect();
+        reloaded.prune_session_psks(&keep);
+        assert_eq!(reloaded.get().session_psks.len(), 1);
+        assert!(reloaded.get().session_psks.contains_key("522665"));
+
+        reloaded.remove_session_psk("522-665");
+        assert!(reloaded.get().session_psks.is_empty());
+
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 }

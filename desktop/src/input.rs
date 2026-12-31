@@ -104,6 +104,96 @@ struct InputState {
     dpi_initialized: bool,
     displays: Vec<DisplayInfo>,
     pressed_keys: Vec<(String, String)>,
+    synthetic_modifiers: Vec<String>,
+}
+
+fn is_modifier_code(code: &str) -> bool {
+    matches!(
+        code,
+        "ControlLeft"
+            | "ControlRight"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "AltLeft"
+            | "AltRight"
+            | "MetaLeft"
+            | "MetaRight"
+    )
+}
+
+impl InputState {
+    /// Plans modifier synthesis and key tracking for an incoming remote key event.
+    /// Returns `(pre_press_modifiers, emit_main_key, post_release_modifiers)`.
+    fn plan_key_event(
+        &mut self,
+        down: bool,
+        code: &str,
+        key: &str,
+        modifiers: &ModifiersState,
+        synthesize_modifiers: bool,
+        has_vk: bool,
+    ) -> (Vec<&'static str>, bool, Vec<String>) {
+        let is_mod = is_modifier_code(code);
+        if is_mod {
+            if down {
+                let was_synthetic = self.synthetic_modifiers.iter().any(|c| c == code);
+                self.synthetic_modifiers.retain(|c| c != code);
+                if !code.is_empty() && !self.pressed_keys.iter().any(|(c, _)| c == code) {
+                    if self.pressed_keys.len() >= 32 {
+                        self.pressed_keys.remove(0);
+                    }
+                    self.pressed_keys.push((code.to_string(), key.to_string()));
+                }
+                return (Vec::new(), !was_synthetic, Vec::new());
+            } else {
+                self.pressed_keys.retain(|(c, _)| c != code);
+                self.synthetic_modifiers.retain(|c| c != code);
+                return (Vec::new(), true, Vec::new());
+            }
+        }
+
+        if down {
+            if !code.is_empty() && !self.pressed_keys.iter().any(|(c, _)| c == code) {
+                if self.pressed_keys.len() >= 32 {
+                    self.pressed_keys.remove(0);
+                }
+                self.pressed_keys.push((code.to_string(), key.to_string()));
+            }
+            let mut pre_press = Vec::new();
+            if synthesize_modifiers && has_vk {
+                for (active, left, right) in [
+                    (modifiers.ctrl, "ControlLeft", "ControlRight"),
+                    (modifiers.alt, "AltLeft", "AltRight"),
+                    (modifiers.shift, "ShiftLeft", "ShiftRight"),
+                    (modifiers.meta, "MetaLeft", "MetaRight"),
+                ] {
+                    let already_held = self
+                        .pressed_keys
+                        .iter()
+                        .any(|(c, _)| c == left || c == right)
+                        || self
+                            .synthetic_modifiers
+                            .iter()
+                            .any(|c| c == left || c == right);
+                    if active && !already_held {
+                        self.synthetic_modifiers.push(left.to_string());
+                        pre_press.push(left);
+                    }
+                }
+            }
+            (pre_press, true, Vec::new())
+        } else {
+            self.pressed_keys.retain(|(c, _)| c != code);
+            let mut post_release = Vec::new();
+            if !self.synthetic_modifiers.is_empty()
+                && !self.pressed_keys.iter().any(|(c, _)| !is_modifier_code(c))
+            {
+                post_release = std::mem::take(&mut self.synthetic_modifiers);
+                post_release.reverse();
+            }
+            (Vec::new(), true, post_release)
+        }
+    }
 }
 
 impl Default for InputController {
@@ -270,26 +360,34 @@ impl InputController {
     }
 
     pub fn key_event(&self, down: bool, code: &str, key: &str, modifiers: &ModifiersState) {
-        {
+        #[cfg(target_os = "windows")]
+        let (synthesize_modifiers, has_vk) = (true, os::map_vk(code).is_some());
+        #[cfg(not(target_os = "windows"))]
+        let (synthesize_modifiers, has_vk) = (false, false);
+
+        let (pre_press, emit_main, post_release) = {
             let mut st = self.state.lock().expect("input lock");
-            if down {
-                if !code.is_empty() && !st.pressed_keys.iter().any(|(c, _)| c == code) {
-                    if st.pressed_keys.len() >= 32 {
-                        st.pressed_keys.remove(0);
-                    }
-                    st.pressed_keys.push((code.to_string(), key.to_string()));
-                }
-            } else {
-                st.pressed_keys.retain(|(c, _)| c != code);
+            st.plan_key_event(down, code, key, modifiers, synthesize_modifiers, has_vk)
+        };
+        for m_code in pre_press {
+            os::key_event(true, m_code, "", modifiers);
+        }
+        if emit_main {
+            os::key_event(down, code, key, modifiers);
+        }
+        if !post_release.is_empty() {
+            let empty_mods = ModifiersState::default();
+            for m_code in post_release {
+                os::key_event(false, &m_code, "", &empty_mods);
             }
         }
-        os::key_event(down, code, key, modifiers);
     }
 
     pub fn release_all_inputs(&self) {
         let (pressed, left, right, middle, back, forward, target) = {
             let mut st = self.state.lock().expect("input lock");
             let pressed = std::mem::take(&mut st.pressed_keys);
+            st.synthetic_modifiers.clear();
             let l = std::mem::replace(&mut st.left_down, false);
             let r = std::mem::replace(&mut st.right_down, false);
             let m = std::mem::replace(&mut st.middle_down, false);
@@ -344,13 +442,13 @@ impl InputController {
                 os::mouse_button(x, y, "forward", false, 1);
             }
         }
-        let mods = ModifiersState {
-            ctrl: false,
-            alt: false,
-            shift: false,
-            meta: false,
-        };
-        for (code, key) in pressed.into_iter().rev() {
+        let mods = ModifiersState::default();
+        let (mut pressed_mods, mut pressed_non_mods): (Vec<_>, Vec<_>) = pressed
+            .into_iter()
+            .partition(|(code, _)| is_modifier_code(code));
+        pressed_non_mods.reverse();
+        pressed_mods.reverse();
+        for (code, key) in pressed_non_mods.into_iter().chain(pressed_mods.into_iter()) {
             os::key_event(false, &code, &key, &mods);
         }
         for code in [
@@ -2372,5 +2470,69 @@ mod tests {
             Some("{CBD971BF-B7B8-4885-951A-FA03044F5D71}".to_string())
         );
         assert_eq!(os::extract_bcd_guid("No GUID {current} or {not-a-valid-hex-uuid} here"), None);
+    }
+
+    #[test]
+    fn windows_guest_modifier_synthesis_respects_explicit_modifiers_and_fallback() {
+        let mut st = InputState::default();
+        let ctrl_mods = ModifiersState {
+            ctrl: true,
+            ..Default::default()
+        };
+        let empty = ModifiersState::default();
+
+        // Explicit ControlLeft + KeyC: no duplicate synthetic ControlLeft injected
+        assert_eq!(
+            st.plan_key_event(true, "ControlLeft", "Control", &ctrl_mods, true, true),
+            (vec![], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(true, "KeyC", "c", &ctrl_mods, true, true),
+            (vec![], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(false, "KeyC", "c", &ctrl_mods, true, true),
+            (vec![], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(false, "ControlLeft", "Control", &empty, true, true),
+            (vec![], true, vec![])
+        );
+
+        // Implicit Ctrl+V (e.g. from iOS or legacy client without ControlLeft KeyDown):
+        // synthesizes ControlLeft before KeyV down and releases it after KeyV up.
+        assert_eq!(
+            st.plan_key_event(true, "KeyV", "v", &ctrl_mods, true, true),
+            (vec!["ControlLeft"], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(false, "KeyV", "v", &ctrl_mods, true, true),
+            (vec![], true, vec!["ControlLeft".to_string()])
+        );
+        assert!(st.synthetic_modifiers.is_empty());
+        assert!(st.pressed_keys.is_empty());
+
+        // Chorded implicit Ctrl+Shift+A + B: releases modifiers only once both keys go up
+        let ctrl_shift = ModifiersState {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            st.plan_key_event(true, "KeyA", "A", &ctrl_shift, true, true),
+            (vec!["ControlLeft", "ShiftLeft"], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(true, "KeyB", "B", &ctrl_shift, true, true),
+            (vec![], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(false, "KeyA", "A", &ctrl_shift, true, true),
+            (vec![], true, vec![])
+        );
+        assert_eq!(
+            st.plan_key_event(false, "KeyB", "B", &ctrl_shift, true, true),
+            (vec![], true, vec!["ShiftLeft".to_string(), "ControlLeft".to_string()])
+        );
     }
 }

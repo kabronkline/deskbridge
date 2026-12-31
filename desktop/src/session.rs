@@ -1581,6 +1581,9 @@ fn accept_consent_and_start_media(
 ) {
     let view_allowed = perms.view_screen;
     let displays = start_screen_capture_if_needed(ctx, frame_tx, disp_id);
+    if view_allowed {
+        ctx.capture.request_keyframe();
+    }
     {
         let mut st = ctx.state.lock().expect("state lock");
         st.phase = SessionPhase::Active;
@@ -3821,6 +3824,10 @@ async fn run_guest_session(
                                         ts: now_ms(),
                                     });
                                     let _ = e2ee_out_tx.send(WireMessage::GuestHello { guest_info });
+                                    let is_active = ctx.state.lock().expect("state lock").phase == SessionPhase::Active;
+                                    if is_active {
+                                        ctx.capture.request_keyframe();
+                                    }
                                 }
                                 Err(err) if err.code == E2eeErrorCode::AwaitingKem => {
                                     // Preliminary Technician hello before ML-KEM-1024 encapsulation arrived; wait cleanly.

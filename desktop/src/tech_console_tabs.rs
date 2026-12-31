@@ -135,16 +135,26 @@ pub fn render_sessions_tab(
                     .hint_text("000-000"),
             );
             if secondary_btn(ui, "Open Existing Code").clicked() {
-                let clean = normalize_session_code(&state.open_code_draft);
+                let raw = state.open_code_draft.trim().to_string();
+                let (clean, psk) = if let Some(target) =
+                    crate::launch::extract_join_target_from_str(&raw)
+                {
+                    (target.code, target.psk)
+                } else {
+                    (
+                        normalize_session_code(&raw),
+                        crate::tech_session::extract_psk_from_input(&raw),
+                    )
+                };
                 if is_valid_session_code(&clean) {
                     state.open_code_draft.clear();
                     let _ = tech_tx.send(TechCommand::OpenSession {
                         code: clean,
-                        psk: None,
+                        psk,
                         note: None,
                     });
                 } else {
-                    toast_fn("Enter 6 digits");
+                    toast_fn("Enter 6 digits or paste an invite link");
                 }
             }
         });

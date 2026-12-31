@@ -333,6 +333,10 @@ impl SoftwareSurfaceWindow {
         self.window.id()
     }
 
+    pub fn local_ui_wants_keyboard(&self) -> bool {
+        self.egui_ctx.text_edit_focused() || egui::Popup::is_any_open(&self.egui_ctx)
+    }
+
     pub fn set_visible(&mut self, show: bool) {
         self.visible = show;
         self.window.set_visible(show);
@@ -3887,6 +3891,7 @@ mod tests {
             preferences: DesktopPreferences::default(),
             legal_signing_key: String::new(),
             legal_consent: None,
+            session_psks: HashMap::new(),
         };
         assert_eq!(UiModel::new(fresh.clone()).tab, ActiveTab::Guest);
 

@@ -440,6 +440,36 @@ impl DeskBridgeApp {
         false
     }
 
+    fn can_forward_remote_keyboard(&self) -> bool {
+        if !self.model.tech_ui.was_in_viewer
+            || !self.model.tech_ui.interactive
+            || self.model.tech_ui.tool_mode != crate::tech_ui::TechToolMode::Control
+            || self.model.show_settings
+            || self.model.show_diagnostics
+            || self.model.show_legal_viewer
+        {
+            return false;
+        }
+        if self
+            .main_win
+            .as_ref()
+            .is_some_and(|mw| mw.local_ui_wants_keyboard())
+        {
+            return false;
+        }
+        let tech_ready = {
+            let st = self.tech_state.lock().expect("tech state lock");
+            st.phase == crate::tech_session::TechSessionPhase::Active
+                && st.permissions.remote_control
+                && st.active_error.is_none()
+        };
+        if !tech_ready {
+            return false;
+        }
+        let buf = self.tech_canvas.lock().expect("tech canvas lock");
+        buf.has_keyframe && buf.width > 0 && buf.height > 0
+    }
+
     fn flush_disconnect_and_exit(&self, event_loop: &ActiveEventLoop, reason: &str) {
         cleanup_ipc_beacon();
         let _ = self.tech_cmd_tx.send(TechCommand::LeaveViewer);
@@ -787,6 +817,7 @@ impl ApplicationHandler<AppEvent> for DeskBridgeApp {
                     self.poll_clipboard_for_invite(true);
                 }
                 WindowEvent::Focused(false) => {
+                    self.model.tech_ui.current_modifiers = crate::protocol::ModifiersState::default();
                     if self.model.tech_ui.was_in_viewer {
                         let disp_id = {
                             let st = self.tech_state.lock().expect("tech state lock");
@@ -797,6 +828,79 @@ impl ApplicationHandler<AppEvent> for DeskBridgeApp {
                             disp_id,
                             &self.tech_cmd_tx,
                         );
+                    }
+                }
+                WindowEvent::ModifiersChanged(mods) => {
+                    crate::tech_ui::update_tech_modifiers(
+                        &mut self.model.tech_ui,
+                        mods.state(),
+                        &self.tech_cmd_tx,
+                    );
+                }
+                WindowEvent::KeyboardInput {
+                    event: key_ev,
+                    is_synthetic,
+                    ..
+                } => {
+                    let is_bare_f11 = matches!(
+                        key_ev.physical_key,
+                        winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::F11)
+                    ) && !self.model.tech_ui.current_modifiers.ctrl
+                        && !self.model.tech_ui.current_modifiers.alt
+                        && !self.model.tech_ui.current_modifiers.shift
+                        && !self.model.tech_ui.current_modifiers.meta;
+                    if is_bare_f11
+                        && self.model.tech_ui.was_in_viewer
+                        && !self.model.show_settings
+                        && !self.model.show_diagnostics
+                        && !self.model.show_legal_viewer
+                        && !self
+                            .main_win
+                            .as_ref()
+                            .is_some_and(|w| w.local_ui_wants_keyboard())
+                    {
+                        if !*is_synthetic
+                            && key_ev.state == winit::event::ElementState::Pressed
+                            && !key_ev.repeat
+                        {
+                            self.model.tech_ui.is_fullscreen = !self.model.tech_ui.is_fullscreen;
+                            if let Some(mw) = &self.main_win {
+                                mw.window.set_fullscreen(
+                                    self.model
+                                        .tech_ui
+                                        .is_fullscreen
+                                        .then_some(winit::window::Fullscreen::Borderless(None)),
+                                );
+                                mw.window.request_redraw();
+                            }
+                        }
+                        return;
+                    }
+                    if self.can_forward_remote_keyboard() {
+                        crate::tech_ui::handle_winit_keyboard_event(
+                            &mut self.model.tech_ui,
+                            key_ev,
+                            *is_synthetic,
+                            &self.tech_cmd_tx,
+                        );
+                        return;
+                    } else if !self.model.tech_ui.pressed_keys.is_empty() {
+                        crate::tech_ui::release_all_tech_keys(
+                            &mut self.model.tech_ui,
+                            &self.tech_cmd_tx,
+                        );
+                    }
+                }
+                WindowEvent::Ime(ime) => {
+                    if self.can_forward_remote_keyboard() {
+                        if let winit::event::Ime::Commit(txt) = ime {
+                            crate::tech_ui::handle_winit_ime_commit(
+                                &self.model.tech_ui,
+                                txt,
+                                &self.tech_cmd_tx,
+                            );
+                        }
+                        return;
                     }
                 }
                 WindowEvent::RedrawRequested => {
@@ -821,6 +925,14 @@ impl ApplicationHandler<AppEvent> for DeskBridgeApp {
                         } else {
                             mw.clear_custom_cursor();
                         }
+                    }
+                    if !self.model.tech_ui.pressed_keys.is_empty()
+                        && !self.can_forward_remote_keyboard()
+                    {
+                        crate::tech_ui::release_all_tech_keys(
+                            &mut self.model.tech_ui,
+                            &self.tech_cmd_tx,
+                        );
                     }
                     self.note_repaint_delay(delay);
                     if let Some(mw) = &self.main_win {

@@ -1,6 +1,6 @@
 [package]
 name = "deskbridge"
-version = "2.2.2"
+version = "2.2.3"
 description = "DeskBridge Cross-Platform Remote Support Desktop App (macOS & Windows)"
 authors = ["Kabron Kline"]
 edition = "2021"

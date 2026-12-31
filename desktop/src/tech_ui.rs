@@ -110,6 +110,7 @@ pub struct TechUiState {
     pub token_paste_draft: String,
     pub session_note_draft: String,
     pub open_code_draft: String,
+    pub psk_retry_draft: String,
     pub create_use_security_key: bool,
     pub security_key_init_done: bool,
     pub history_search_draft: String,
@@ -155,7 +156,10 @@ pub struct TechUiState {
     pub pending_mouse_norm: Option<(f64, f64)>,
     pub last_click_info: Option<(PointerButton, Instant, Pos2, u32)>,
     pub pressed_mouse_buttons: Vec<PointerButton>,
-    pub pressed_keys: HashSet<(String, String)>,
+    pub pressed_keys: HashMap<String, String>,
+    pub pressed_physical_keys: HashMap<winit::keyboard::PhysicalKey, String>,
+    pub synced_modifiers: HashSet<String>,
+    pub current_modifiers: ModifiersState,
     pub native_cursor_sent: Option<bool>,
     pub active_custom_cursor: Option<crate::protocol::CursorBitmap>,
 }
@@ -174,6 +178,7 @@ impl Default for TechUiState {
             token_paste_draft: String::new(),
             session_note_draft: String::new(),
             open_code_draft: String::new(),
+            psk_retry_draft: String::new(),
             create_use_security_key: true,
             security_key_init_done: false,
             history_search_draft: String::new(),
@@ -211,7 +216,10 @@ impl Default for TechUiState {
             pending_mouse_norm: None,
             last_click_info: None,
             pressed_mouse_buttons: Vec::new(),
-            pressed_keys: HashSet::new(),
+            pressed_keys: HashMap::new(),
+            pressed_physical_keys: HashMap::new(),
+            synced_modifiers: HashSet::new(),
+            current_modifiers: ModifiersState::default(),
             native_cursor_sent: None,
             active_custom_cursor: None,
         }
@@ -241,6 +249,49 @@ pub fn map_remote_cursor_icon(kind: &str) -> egui::CursorIcon {
     }
 }
 
+pub fn is_modifier_dom_code(code: &str) -> bool {
+    matches!(
+        code,
+        "ControlLeft"
+            | "ControlRight"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "AltLeft"
+            | "AltRight"
+            | "MetaLeft"
+            | "MetaRight"
+    )
+}
+
+pub fn release_all_tech_keys(
+    state: &mut TechUiState,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    state.pressed_physical_keys.clear();
+    state.synced_modifiers.clear();
+    if state.pressed_keys.is_empty() {
+        return;
+    }
+    let mut non_mods: Vec<(String, String)> = Vec::new();
+    let mut mods: Vec<(String, String)> = Vec::new();
+    for (code, key) in state.pressed_keys.drain() {
+        if is_modifier_dom_code(&code) {
+            mods.push((code, key));
+        } else {
+            non_mods.push((code, key));
+        }
+    }
+    non_mods.sort_by(|a, b| a.0.cmp(&b.0));
+    mods.sort_by(|a, b| a.0.cmp(&b.0));
+    for (code, key) in non_mods.into_iter().chain(mods.into_iter()) {
+        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyUp {
+            code,
+            key,
+            modifiers: ModifiersState::default(),
+        }));
+    }
+}
+
 pub fn release_all_tech_inputs(
     state: &mut TechUiState,
     disp_id: Option<String>,
@@ -267,110 +318,501 @@ pub fn release_all_tech_inputs(
             }));
         }
     }
-    if !state.pressed_keys.is_empty() {
-        let keys: Vec<(String, String)> = state.pressed_keys.drain().collect();
-        for (code, key) in keys {
-            let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyUp {
-                code,
-                key,
-                modifiers: ModifiersState {
-                    ctrl: false,
-                    alt: false,
-                    shift: false,
-                    meta: false,
-                },
+    release_all_tech_keys(state, tech_tx);
+}
+
+/// Maps `winit::keyboard::KeyCode` to the W3C DOM `KeyboardEvent.code` strings
+/// accepted by `desktop/src/input.rs` on Windows and macOS guests.
+pub fn winit_keycode_to_dom(code: winit::keyboard::KeyCode) -> Option<&'static str> {
+    use winit::keyboard::KeyCode as KC;
+    Some(match code {
+        KC::KeyA => "KeyA",
+        KC::KeyB => "KeyB",
+        KC::KeyC => "KeyC",
+        KC::KeyD => "KeyD",
+        KC::KeyE => "KeyE",
+        KC::KeyF => "KeyF",
+        KC::KeyG => "KeyG",
+        KC::KeyH => "KeyH",
+        KC::KeyI => "KeyI",
+        KC::KeyJ => "KeyJ",
+        KC::KeyK => "KeyK",
+        KC::KeyL => "KeyL",
+        KC::KeyM => "KeyM",
+        KC::KeyN => "KeyN",
+        KC::KeyO => "KeyO",
+        KC::KeyP => "KeyP",
+        KC::KeyQ => "KeyQ",
+        KC::KeyR => "KeyR",
+        KC::KeyS => "KeyS",
+        KC::KeyT => "KeyT",
+        KC::KeyU => "KeyU",
+        KC::KeyV => "KeyV",
+        KC::KeyW => "KeyW",
+        KC::KeyX => "KeyX",
+        KC::KeyY => "KeyY",
+        KC::KeyZ => "KeyZ",
+        KC::Digit0 => "Digit0",
+        KC::Digit1 => "Digit1",
+        KC::Digit2 => "Digit2",
+        KC::Digit3 => "Digit3",
+        KC::Digit4 => "Digit4",
+        KC::Digit5 => "Digit5",
+        KC::Digit6 => "Digit6",
+        KC::Digit7 => "Digit7",
+        KC::Digit8 => "Digit8",
+        KC::Digit9 => "Digit9",
+        KC::ControlLeft => "ControlLeft",
+        KC::ControlRight => "ControlRight",
+        KC::ShiftLeft => "ShiftLeft",
+        KC::ShiftRight => "ShiftRight",
+        KC::AltLeft => "AltLeft",
+        KC::AltRight => "AltRight",
+        KC::SuperLeft => "MetaLeft",
+        KC::SuperRight => "MetaRight",
+        KC::F1 => "F1",
+        KC::F2 => "F2",
+        KC::F3 => "F3",
+        KC::F4 => "F4",
+        KC::F5 => "F5",
+        KC::F6 => "F6",
+        KC::F7 => "F7",
+        KC::F8 => "F8",
+        KC::F9 => "F9",
+        KC::F10 => "F10",
+        KC::F11 => "F11",
+        KC::F12 => "F12",
+        KC::F13 => "F13",
+        KC::F14 => "F14",
+        KC::F15 => "F15",
+        KC::F16 => "F16",
+        KC::F17 => "F17",
+        KC::F18 => "F18",
+        KC::F19 => "F19",
+        KC::F20 => "F20",
+        KC::F21 => "F21",
+        KC::F22 => "F22",
+        KC::F23 => "F23",
+        KC::F24 => "F24",
+        KC::Enter => "Enter",
+        KC::NumpadEnter => "NumpadEnter",
+        KC::Tab => "Tab",
+        KC::Backspace => "Backspace",
+        KC::Escape => "Escape",
+        KC::Space => "Space",
+        KC::CapsLock => "CapsLock",
+        KC::NumLock => "NumLock",
+        KC::ScrollLock => "ScrollLock",
+        KC::Pause => "Pause",
+        KC::PrintScreen => "PrintScreen",
+        KC::ContextMenu => "ContextMenu",
+        KC::ArrowUp => "ArrowUp",
+        KC::ArrowDown => "ArrowDown",
+        KC::ArrowLeft => "ArrowLeft",
+        KC::ArrowRight => "ArrowRight",
+        KC::Home => "Home",
+        KC::End => "End",
+        KC::PageUp => "PageUp",
+        KC::PageDown => "PageDown",
+        KC::Insert => "Insert",
+        KC::Delete => "Delete",
+        KC::Minus => "Minus",
+        KC::Equal => "Equal",
+        KC::BracketLeft => "BracketLeft",
+        KC::BracketRight => "BracketRight",
+        KC::Backslash => "Backslash",
+        KC::IntlBackslash => "IntlBackslash",
+        KC::Semicolon => "Semicolon",
+        KC::Quote => "Quote",
+        KC::Comma => "Comma",
+        KC::Period => "Period",
+        KC::Slash => "Slash",
+        KC::Backquote => "Backquote",
+        KC::Numpad0 => "Numpad0",
+        KC::Numpad1 => "Numpad1",
+        KC::Numpad2 => "Numpad2",
+        KC::Numpad3 => "Numpad3",
+        KC::Numpad4 => "Numpad4",
+        KC::Numpad5 => "Numpad5",
+        KC::Numpad6 => "Numpad6",
+        KC::Numpad7 => "Numpad7",
+        KC::Numpad8 => "Numpad8",
+        KC::Numpad9 => "Numpad9",
+        KC::NumpadAdd => "NumpadAdd",
+        KC::NumpadSubtract => "NumpadSubtract",
+        KC::NumpadMultiply => "NumpadMultiply",
+        KC::NumpadDivide => "NumpadDivide",
+        KC::NumpadDecimal => "NumpadDecimal",
+        KC::NumpadClear => "NumpadClear",
+        KC::BrowserBack => "BrowserBack",
+        KC::BrowserForward => "BrowserForward",
+        KC::AudioVolumeMute => "AudioVolumeMute",
+        KC::AudioVolumeDown => "AudioVolumeDown",
+        KC::AudioVolumeUp => "AudioVolumeUp",
+        KC::MediaTrackNext => "MediaTrackNext",
+        KC::MediaTrackPrevious => "MediaTrackPrevious",
+        KC::MediaStop => "MediaStop",
+        KC::MediaPlayPause => "MediaPlayPause",
+        _ => return None,
+    })
+}
+
+pub fn winit_logical_key_to_dom(key: &winit::keyboard::Key) -> String {
+    use winit::keyboard::{Key as WK, NamedKey as NK};
+    match key {
+        WK::Character(s) => s.to_string(),
+        WK::Named(named) => match named {
+            NK::Control => "Control",
+            NK::Shift => "Shift",
+            NK::Alt => "Alt",
+            NK::AltGraph => "AltGraph",
+            NK::Super | NK::Meta => "Meta",
+            NK::Enter => "Enter",
+            NK::Tab => "Tab",
+            NK::Space => " ",
+            NK::Backspace => "Backspace",
+            NK::Escape => "Escape",
+            NK::Delete => "Delete",
+            NK::Insert => "Insert",
+            NK::Home => "Home",
+            NK::End => "End",
+            NK::PageUp => "PageUp",
+            NK::PageDown => "PageDown",
+            NK::Clear => "Clear",
+            NK::ArrowUp => "ArrowUp",
+            NK::ArrowDown => "ArrowDown",
+            NK::ArrowLeft => "ArrowLeft",
+            NK::ArrowRight => "ArrowRight",
+            NK::CapsLock => "CapsLock",
+            NK::NumLock => "NumLock",
+            NK::ScrollLock => "ScrollLock",
+            NK::Pause => "Pause",
+            NK::PrintScreen => "PrintScreen",
+            NK::ContextMenu => "ContextMenu",
+            NK::F1 => "F1",
+            NK::F2 => "F2",
+            NK::F3 => "F3",
+            NK::F4 => "F4",
+            NK::F5 => "F5",
+            NK::F6 => "F6",
+            NK::F7 => "F7",
+            NK::F8 => "F8",
+            NK::F9 => "F9",
+            NK::F10 => "F10",
+            NK::F11 => "F11",
+            NK::F12 => "F12",
+            NK::F13 => "F13",
+            NK::F14 => "F14",
+            NK::F15 => "F15",
+            NK::F16 => "F16",
+            NK::F17 => "F17",
+            NK::F18 => "F18",
+            NK::F19 => "F19",
+            NK::F20 => "F20",
+            NK::F21 => "F21",
+            NK::F22 => "F22",
+            NK::F23 => "F23",
+            NK::F24 => "F24",
+            NK::BrowserBack => "BrowserBack",
+            NK::BrowserForward => "BrowserForward",
+            NK::AudioVolumeMute => "AudioVolumeMute",
+            NK::AudioVolumeDown => "AudioVolumeDown",
+            NK::AudioVolumeUp => "AudioVolumeUp",
+            NK::MediaTrackNext => "MediaTrackNext",
+            NK::MediaTrackPrevious => "MediaTrackPrevious",
+            NK::MediaStop => "MediaStop",
+            NK::MediaPlayPause => "MediaPlayPause",
+            _ => "",
+        }
+        .to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn resolve_winit_dom_code(
+    physical_key: winit::keyboard::PhysicalKey,
+    logical_key: &winit::keyboard::Key,
+) -> Option<&'static str> {
+    use winit::keyboard::{Key as WK, KeyCode as KC, NamedKey as NK, PhysicalKey};
+    let PhysicalKey::Code(kc) = physical_key else {
+        return None;
+    };
+    if matches!(
+        kc,
+        KC::Numpad0
+            | KC::Numpad1
+            | KC::Numpad2
+            | KC::Numpad3
+            | KC::Numpad4
+            | KC::Numpad5
+            | KC::Numpad6
+            | KC::Numpad7
+            | KC::Numpad8
+            | KC::Numpad9
+            | KC::NumpadDecimal
+    ) {
+        if let WK::Named(named) = logical_key {
+            let nav = match named {
+                NK::Insert => Some("Insert"),
+                NK::End => Some("End"),
+                NK::ArrowDown => Some("ArrowDown"),
+                NK::PageDown => Some("PageDown"),
+                NK::ArrowLeft => Some("ArrowLeft"),
+                NK::Clear => Some("Clear"),
+                NK::ArrowRight => Some("ArrowRight"),
+                NK::Home => Some("Home"),
+                NK::ArrowUp => Some("ArrowUp"),
+                NK::PageUp => Some("PageUp"),
+                NK::Delete => Some("Delete"),
+                _ => None,
+            };
+            if nav.is_some() {
+                return nav;
+            }
+        }
+    }
+    winit_keycode_to_dom(kc)
+}
+
+fn apply_modifier_key_transition(
+    mods: &mut ModifiersState,
+    pressed_keys: &HashMap<String, String>,
+    code: &str,
+    down: bool,
+) {
+    match code {
+        "ControlLeft" | "ControlRight" => {
+            mods.ctrl = down
+                || pressed_keys.contains_key("ControlLeft")
+                || pressed_keys.contains_key("ControlRight");
+        }
+        "AltLeft" | "AltRight" => {
+            mods.alt = down
+                || pressed_keys.contains_key("AltLeft")
+                || pressed_keys.contains_key("AltRight");
+        }
+        "ShiftLeft" | "ShiftRight" => {
+            mods.shift = down
+                || pressed_keys.contains_key("ShiftLeft")
+                || pressed_keys.contains_key("ShiftRight");
+        }
+        "MetaLeft" | "MetaRight" => {
+            mods.meta = down
+                || pressed_keys.contains_key("MetaLeft")
+                || pressed_keys.contains_key("MetaRight");
+        }
+        _ => {}
+    }
+}
+
+fn sync_missing_modifiers_for_key(
+    state: &mut TechUiState,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    let needed = [
+        ("ControlLeft", state.current_modifiers.ctrl, "ControlLeft", "ControlRight", "Control"),
+        ("AltLeft", state.current_modifiers.alt, "AltLeft", "AltRight", "Alt"),
+        ("ShiftLeft", state.current_modifiers.shift, "ShiftLeft", "ShiftRight", "Shift"),
+        ("MetaLeft", state.current_modifiers.meta, "MetaLeft", "MetaRight", "Meta"),
+    ];
+    for (sync_code, active, left, right, dom_key) in needed {
+        if active
+            && !state.pressed_keys.contains_key(left)
+            && !state.pressed_keys.contains_key(right)
+        {
+            state.synced_modifiers.insert(sync_code.to_string());
+            state
+                .pressed_keys
+                .insert(sync_code.to_string(), dom_key.to_string());
+            let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyDown {
+                code: sync_code.to_string(),
+                key: dom_key.to_string(),
+                modifiers: state.current_modifiers.clone(),
             }));
         }
     }
 }
 
-/// Maps `egui::Key` to `(dom_code, dom_key)` strings accepted by `desktop/src/input.rs`.
-pub fn egui_key_to_dom(key: Key) -> Option<(&'static str, &'static str)> {
-    Some(match key {
-        Key::A => ("KeyA", "a"),
-        Key::B => ("KeyB", "b"),
-        Key::C => ("KeyC", "c"),
-        Key::D => ("KeyD", "d"),
-        Key::E => ("KeyE", "e"),
-        Key::F => ("KeyF", "f"),
-        Key::G => ("KeyG", "g"),
-        Key::H => ("KeyH", "h"),
-        Key::I => ("KeyI", "i"),
-        Key::J => ("KeyJ", "j"),
-        Key::K => ("KeyK", "k"),
-        Key::L => ("KeyL", "l"),
-        Key::M => ("KeyM", "m"),
-        Key::N => ("KeyN", "n"),
-        Key::O => ("KeyO", "o"),
-        Key::P => ("KeyP", "p"),
-        Key::Q => ("KeyQ", "q"),
-        Key::R => ("KeyR", "r"),
-        Key::S => ("KeyS", "s"),
-        Key::T => ("KeyT", "t"),
-        Key::U => ("KeyU", "u"),
-        Key::V => ("KeyV", "v"),
-        Key::W => ("KeyW", "w"),
-        Key::X => ("KeyX", "x"),
-        Key::Y => ("KeyY", "y"),
-        Key::Z => ("KeyZ", "z"),
-        Key::Num0 => ("Digit0", "0"),
-        Key::Num1 => ("Digit1", "1"),
-        Key::Num2 => ("Digit2", "2"),
-        Key::Num3 => ("Digit3", "3"),
-        Key::Num4 => ("Digit4", "4"),
-        Key::Num5 => ("Digit5", "5"),
-        Key::Num6 => ("Digit6", "6"),
-        Key::Num7 => ("Digit7", "7"),
-        Key::Num8 => ("Digit8", "8"),
-        Key::Num9 => ("Digit9", "9"),
-        Key::F1 => ("F1", "F1"),
-        Key::F2 => ("F2", "F2"),
-        Key::F3 => ("F3", "F3"),
-        Key::F4 => ("F4", "F4"),
-        Key::F5 => ("F5", "F5"),
-        Key::F6 => ("F6", "F6"),
-        Key::F7 => ("F7", "F7"),
-        Key::F8 => ("F8", "F8"),
-        Key::F9 => ("F9", "F9"),
-        Key::F10 => ("F10", "F10"),
-        Key::F11 => ("F11", "F11"),
-        Key::F12 => ("F12", "F12"),
-        Key::Enter => ("Enter", "Enter"),
-        Key::Tab => ("Tab", "Tab"),
-        Key::Backspace => ("Backspace", "Backspace"),
-        Key::Escape => ("Escape", "Escape"),
-        Key::Space => ("Space", " "),
-        Key::ArrowUp => ("ArrowUp", "ArrowUp"),
-        Key::ArrowDown => ("ArrowDown", "ArrowDown"),
-        Key::ArrowLeft => ("ArrowLeft", "ArrowLeft"),
-        Key::ArrowRight => ("ArrowRight", "ArrowRight"),
-        Key::Home => ("Home", "Home"),
-        Key::End => ("End", "End"),
-        Key::PageUp => ("PageUp", "PageUp"),
-        Key::PageDown => ("PageDown", "PageDown"),
-        Key::Insert => ("Insert", "Insert"),
-        Key::Delete => ("Delete", "Delete"),
-        Key::Minus => ("Minus", "-"),
-        Key::Equals => ("Equal", "="),
-        Key::OpenBracket => ("BracketLeft", "["),
-        Key::CloseBracket => ("BracketRight", "]"),
-        Key::Backslash => ("Backslash", "\\"),
-        Key::Semicolon => ("Semicolon", ";"),
-        Key::Quote => ("Quote", "'"),
-        Key::Comma => ("Comma", ","),
-        Key::Period => ("Period", "."),
-        Key::Slash => ("Slash", "/"),
-        Key::Backtick => ("Backquote", "`"),
-        _ => return None,
-    })
+pub fn update_tech_modifiers(
+    state: &mut TechUiState,
+    mods: winit::keyboard::ModifiersState,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    state.current_modifiers = ModifiersState {
+        ctrl: mods.control_key(),
+        alt: mods.alt_key(),
+        shift: mods.shift_key(),
+        meta: mods.super_key(),
+    };
+    let to_release: Vec<&'static str> = [
+        ("ControlLeft", !state.current_modifiers.ctrl),
+        ("AltLeft", !state.current_modifiers.alt),
+        ("ShiftLeft", !state.current_modifiers.shift),
+        ("MetaLeft", !state.current_modifiers.meta),
+    ]
+    .into_iter()
+    .filter_map(|(code, dropped)| (dropped && state.synced_modifiers.contains(code)).then_some(code))
+    .collect();
+    for code in to_release {
+        state.synced_modifiers.remove(code);
+        if let Some(key) = state.pressed_keys.remove(code) {
+            let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyUp {
+                code: code.to_string(),
+                key,
+                modifiers: state.current_modifiers.clone(),
+            }));
+        }
+    }
 }
 
-fn modifiers_from_egui(m: &egui::Modifiers) -> ModifiersState {
-    ModifiersState {
-        ctrl: m.ctrl,
-        alt: m.alt,
-        shift: m.shift,
-        meta: m.mac_cmd || m.command && !m.ctrl,
+pub fn handle_winit_keyboard_event(
+    state: &mut TechUiState,
+    event: &winit::event::KeyEvent,
+    is_synthetic: bool,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    handle_remote_key_input(
+        state,
+        event.physical_key,
+        &event.logical_key,
+        event.text.as_deref(),
+        event.state == winit::event::ElementState::Pressed,
+        event.repeat,
+        is_synthetic,
+        tech_tx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_remote_key_input(
+    state: &mut TechUiState,
+    physical_key: winit::keyboard::PhysicalKey,
+    logical_key: &winit::keyboard::Key,
+    text: Option<&str>,
+    pressed: bool,
+    repeat: bool,
+    is_synthetic: bool,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    if is_synthetic && pressed {
+        return;
+    }
+    if matches!(
+        logical_key,
+        winit::keyboard::Key::Named(winit::keyboard::NamedKey::Process)
+    ) {
+        return;
+    }
+
+    if pressed {
+        let Some(dom_code) = resolve_winit_dom_code(physical_key, logical_key) else {
+            if !state.current_modifiers.ctrl
+                && !state.current_modifiers.alt
+                && !state.current_modifiers.meta
+            {
+                if let Some(txt) = text.or_else(|| logical_key.to_text()) {
+                    if !txt.is_empty() && !txt.chars().all(|c| c.is_control()) {
+                        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyType {
+                            text: txt.to_string(),
+                        }));
+                    }
+                }
+            }
+            return;
+        };
+
+        let is_mod = is_modifier_dom_code(dom_code);
+        if is_mod && repeat {
+            return;
+        }
+
+        apply_modifier_key_transition(
+            &mut state.current_modifiers,
+            &state.pressed_keys,
+            dom_code,
+            true,
+        );
+
+        let mapped_key = winit_logical_key_to_dom(logical_key);
+        let dom_key = if mapped_key.is_empty() {
+            dom_code.to_string()
+        } else {
+            mapped_key
+        };
+
+        if is_mod {
+            state
+                .pressed_physical_keys
+                .insert(physical_key, dom_code.to_string());
+            if state.synced_modifiers.remove(dom_code) && state.pressed_keys.contains_key(dom_code)
+            {
+                return;
+            }
+            state
+                .pressed_keys
+                .insert(dom_code.to_string(), dom_key.clone());
+            let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyDown {
+                code: dom_code.to_string(),
+                key: dom_key,
+                modifiers: state.current_modifiers.clone(),
+            }));
+            return;
+        }
+
+        sync_missing_modifiers_for_key(state, tech_tx);
+        state
+            .pressed_physical_keys
+            .insert(physical_key, dom_code.to_string());
+        state
+            .pressed_keys
+            .insert(dom_code.to_string(), dom_key.clone());
+        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyDown {
+            code: dom_code.to_string(),
+            key: dom_key,
+            modifiers: state.current_modifiers.clone(),
+        }));
+    } else {
+        let matched_code = state
+            .pressed_physical_keys
+            .remove(&physical_key)
+            .or_else(|| resolve_winit_dom_code(physical_key, logical_key).map(str::to_string));
+        let Some(dom_code) = matched_code else {
+            return;
+        };
+        let Some(stored_key) = state.pressed_keys.remove(&dom_code) else {
+            return;
+        };
+        state.synced_modifiers.remove(&dom_code);
+        if is_modifier_dom_code(&dom_code) {
+            apply_modifier_key_transition(
+                &mut state.current_modifiers,
+                &state.pressed_keys,
+                &dom_code,
+                false,
+            );
+        }
+        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyUp {
+            code: dom_code,
+            key: stored_key,
+            modifiers: state.current_modifiers.clone(),
+        }));
+    }
+}
+
+pub fn handle_winit_ime_commit(
+    state: &TechUiState,
+    text: &str,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    if !state.current_modifiers.ctrl
+        && !state.current_modifiers.alt
+        && !state.current_modifiers.meta
+        && !text.is_empty()
+        && !text.chars().all(|c| c.is_control())
+    {
+        let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyType {
+            text: text.to_string(),
+        }));
     }
 }
 
@@ -740,12 +1182,6 @@ pub fn render_technician_viewer(
         }
     };
 
-    // F11 fullscreen shortcut
-    if ctx.input(|i| i.key_pressed(Key::F11)) {
-        state.is_fullscreen = !state.is_fullscreen;
-        side_effect = Some(crate::ui::UiSideEffect::ToggleFullscreen(state.is_fullscreen));
-    }
-
     // Top Remote Viewer Toolbar (2 clean non-overlapping rows)
     egui::Panel::top("tech_viewer_toolbar")
         .frame(
@@ -860,7 +1296,9 @@ pub fn render_technician_viewer(
                     .corner_radius(CornerRadius::same(8))
                     .min_size(Vec2::new(0.0, 32.0));
                 if ui.add(end_btn).clicked() {
-                    state.pressed_mouse_buttons.clear();
+                    let disp_id = (!tech_snap.active_display_id.is_empty())
+                        .then(|| tech_snap.active_display_id.clone());
+                    release_all_tech_inputs(state, disp_id, tech_tx);
                     state.last_mouse_norm = None;
                     if state.is_fullscreen {
                         state.is_fullscreen = false;
@@ -1519,19 +1957,9 @@ pub fn render_technician_viewer(
                                             }
                                         });
 
-                                        if tech_snap.e2ee_mismatch.is_some() {
+                                        if let Some(mismatch) = &tech_snap.e2ee_mismatch {
                                             ui.add_space(10.0);
-                                            card_frame(ui, AMBER_SOFT, AMBER, |ui| {
-                                                ui.label(
-                                                    RichText::new("Connection Sync Needed (DB-3001)")
-                                                        .strong()
-                                                        .color(AMBER_TEXT),
-                                                );
-                                                ui.add_space(6.0);
-                                                if primary_btn(ui, "Reconnect Automatically", AMBER).clicked() {
-                                                    let _ = tech_tx.send(TechCommand::RenegotiateSasOnly);
-                                                }
-                                            });
+                                            render_e2ee_mismatch_card(state, ui, mismatch, tech_tx);
                                         } else if let Some(ver) = &tech_snap.e2ee_verified {
                                             ui.add_space(10.0);
                                             card_frame(ui, EMERALD_SOFT, EMERALD, |ui| {
@@ -1670,7 +2098,7 @@ pub fn render_technician_viewer(
                     }
 
                     if can_control {
-                        handle_stage_pointer_and_keyboard(state, ui, rect, &resp, tech_snap, tech_tx);
+                        handle_stage_pointer(state, ui, rect, &resp, tech_snap, tech_tx);
                     }
                 };
 
@@ -1724,73 +2152,115 @@ pub fn render_technician_viewer(
                                 Vec2::new(card_w, 0.0),
                                 egui::Layout::top_down(Align::LEFT),
                                 |ui| {
-                                    card_frame(ui, BG_CARD, SKY, |ui| {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.spinner();
-                                            status_badge(
-                                                ui,
-                                                "Loading Display",
-                                                SKY,
-                                                Color32::from_rgb(12, 45, 72),
-                                                TEXT_PRIMARY,
-                                            );
-                                        });
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            RichText::new("Loading Guest Desktop...")
-                                                .font(FontId::proportional(19.0))
-                                                .strong()
-                                                .color(TEXT_PRIMARY),
-                                        );
-                                        ui.add_space(4.0);
-                                        let desc = if tech_snap.phase == TechSessionPhase::Paused {
-                                            "Screen sharing is currently paused by the guest."
-                                                .to_string()
-                                        } else if let Some(g) = &tech_snap.guest_info {
-                                            format!(
-                                                "Connected to {} ({}) — receiving initial encrypted screen frame via {}...",
-                                                g.hostname,
-                                                g.platform,
-                                                tech_snap.transport_path.label()
-                                            )
-                                        } else {
-                                            format!(
-                                                "Connected — receiving initial encrypted screen frame via {}...",
-                                                tech_snap.transport_path.label()
-                                            )
-                                        };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(desc).size(13.0).color(TEXT_SECONDARY),
-                                            )
-                                            .wrap(),
-                                        );
-                                        ui.add_space(12.0);
-                                        ui.horizontal_wrapped(|ui| {
-                                            if primary_btn(ui, "Request Screen Refresh", INDIGO).clicked() {
-                                                let _ = tech_tx.send(TechCommand::SendWire(
-                                                    WireMessage::SpecialAction {
-                                                        action: "refresh_screen".into(),
-                                                    },
-                                                ));
-                                            }
-                                            if secondary_btn(ui, "<- Back to Console").clicked() {
-                                                let disp_id = (!tech_snap.active_display_id.is_empty())
-                                                    .then(|| tech_snap.active_display_id.clone());
-                                                release_all_tech_inputs(state, disp_id, tech_tx);
-                                                state.native_cursor_sent = None;
-                                                state.active_custom_cursor = None;
-                                                state.last_mouse_norm = None;
-                                                if state.is_fullscreen {
-                                                    state.is_fullscreen = false;
-                                                    side_effect = Some(
-                                                        crate::ui::UiSideEffect::ToggleFullscreen(false),
+                                    card_frame(
+                                        ui,
+                                        BG_CARD,
+                                        if tech_snap.e2ee_mismatch.is_some() { AMBER } else { SKY },
+                                        |ui| {
+                                            if let Some(mismatch) = &tech_snap.e2ee_mismatch {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    status_badge(
+                                                        ui,
+                                                        "Security Key Sync Needed",
+                                                        AMBER,
+                                                        AMBER_SOFT,
+                                                        AMBER_TEXT,
                                                     );
+                                                });
+                                                ui.add_space(8.0);
+                                                ui.label(
+                                                    RichText::new("Security Key (#k=) Required to Reconnect")
+                                                        .font(FontId::proportional(19.0))
+                                                        .strong()
+                                                        .color(TEXT_PRIMARY),
+                                                );
+                                                ui.add_space(6.0);
+                                                render_e2ee_mismatch_card(state, ui, mismatch, tech_tx);
+                                                ui.add_space(10.0);
+                                                if secondary_btn(ui, "<- Back to Console").clicked() {
+                                                    let disp_id = (!tech_snap.active_display_id.is_empty())
+                                                        .then(|| tech_snap.active_display_id.clone());
+                                                    release_all_tech_inputs(state, disp_id, tech_tx);
+                                                    state.native_cursor_sent = None;
+                                                    state.active_custom_cursor = None;
+                                                    state.last_mouse_norm = None;
+                                                    if state.is_fullscreen {
+                                                        state.is_fullscreen = false;
+                                                        side_effect = Some(
+                                                            crate::ui::UiSideEffect::ToggleFullscreen(false),
+                                                        );
+                                                    }
+                                                    let _ = tech_tx.send(TechCommand::LeaveViewer);
                                                 }
-                                                let _ = tech_tx.send(TechCommand::LeaveViewer);
+                                            } else {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.spinner();
+                                                    status_badge(
+                                                        ui,
+                                                        "Loading Display",
+                                                        SKY,
+                                                        Color32::from_rgb(12, 45, 72),
+                                                        TEXT_PRIMARY,
+                                                    );
+                                                });
+                                                ui.add_space(8.0);
+                                                ui.label(
+                                                    RichText::new("Loading Guest Desktop...")
+                                                        .font(FontId::proportional(19.0))
+                                                        .strong()
+                                                        .color(TEXT_PRIMARY),
+                                                );
+                                                ui.add_space(4.0);
+                                                let desc = if tech_snap.phase == TechSessionPhase::Paused {
+                                                    "Screen sharing is currently paused by the guest."
+                                                        .to_string()
+                                                } else if let Some(g) = &tech_snap.guest_info {
+                                                    format!(
+                                                        "Connected to {} ({}) — receiving initial encrypted screen frame via {}...",
+                                                        g.hostname,
+                                                        g.platform,
+                                                        tech_snap.transport_path.label()
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "Connected — receiving initial encrypted screen frame via {}...",
+                                                        tech_snap.transport_path.label()
+                                                    )
+                                                };
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(desc).size(13.0).color(TEXT_SECONDARY),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                                ui.add_space(12.0);
+                                                ui.horizontal_wrapped(|ui| {
+                                                    if primary_btn(ui, "Request Screen Refresh", INDIGO).clicked() {
+                                                        let _ = tech_tx.send(TechCommand::SendWire(
+                                                            WireMessage::SpecialAction {
+                                                                action: "refresh_screen".into(),
+                                                            },
+                                                        ));
+                                                    }
+                                                    if secondary_btn(ui, "<- Back to Console").clicked() {
+                                                        let disp_id = (!tech_snap.active_display_id.is_empty())
+                                                            .then(|| tech_snap.active_display_id.clone());
+                                                        release_all_tech_inputs(state, disp_id, tech_tx);
+                                                        state.native_cursor_sent = None;
+                                                        state.active_custom_cursor = None;
+                                                        state.last_mouse_norm = None;
+                                                        if state.is_fullscreen {
+                                                            state.is_fullscreen = false;
+                                                            side_effect = Some(
+                                                                crate::ui::UiSideEffect::ToggleFullscreen(false),
+                                                            );
+                                                        }
+                                                        let _ = tech_tx.send(TechCommand::LeaveViewer);
+                                                    }
+                                                });
                                             }
-                                        });
-                                    });
+                                        },
+                                    );
                                 },
                             );
                         });
@@ -1806,7 +2276,7 @@ pub fn render_technician_viewer(
     (side_effect, blit_rect)
 }
 
-fn handle_stage_pointer_and_keyboard(
+fn handle_stage_pointer(
     state: &mut TechUiState,
     ui: &egui::Ui,
     rect: Rect,
@@ -1884,8 +2354,6 @@ fn handle_stage_pointer_and_keyboard(
     }
 
     let events = ui.input(|i| i.events.clone());
-    let mods = ui.input(|i| modifiers_from_egui(&i.modifiers));
-    let allow_keyboard = !ui.ctx().egui_wants_keyboard_input();
     let mut had_button_event = false;
     for ev in events {
         match ev {
@@ -1974,46 +2442,6 @@ fn handle_stage_pointer_and_keyboard(
                         delta_y: -delta.y as f64 * 120.0,
                         display_id: disp_id.clone(),
                     }));
-                }
-            }
-            egui::Event::Text(txt) if allow_keyboard && !mods.ctrl && !mods.alt && !mods.meta => {
-                if !txt.is_empty() && !txt.chars().all(|c| c.is_control()) {
-                    let _ = tech_tx.send(TechCommand::SendWire(WireMessage::KeyType { text: txt }));
-                }
-            }
-            egui::Event::Key {
-                key,
-                pressed,
-                repeat: _,
-                modifiers,
-                ..
-            } if allow_keyboard => {
-                if let Some((dom_code, dom_key)) = egui_key_to_dom(key) {
-                    let pair = (dom_code.to_string(), dom_key.to_string());
-                    let m = modifiers_from_egui(&modifiers);
-                    let send_key = if pressed {
-                        state.pressed_keys.insert(pair);
-                        true
-                    } else {
-                        state.pressed_keys.remove(&pair);
-                        true
-                    };
-                    if send_key {
-                        let msg = if pressed {
-                            WireMessage::KeyDown {
-                                code: dom_code.into(),
-                                key: dom_key.into(),
-                                modifiers: m,
-                            }
-                        } else {
-                            WireMessage::KeyUp {
-                                code: dom_code.into(),
-                                key: dom_key.into(),
-                                modifiers: m,
-                            }
-                        };
-                        let _ = tech_tx.send(TechCommand::SendWire(msg));
-                    }
                 }
             }
             _ => {}
@@ -2603,6 +3031,49 @@ fn render_tech_error_modal(
         });
 }
 
+fn render_e2ee_mismatch_card(
+    state: &mut TechUiState,
+    ui: &mut egui::Ui,
+    mismatch: &str,
+    tech_tx: &mpsc::UnboundedSender<TechCommand>,
+) {
+    card_frame(ui, AMBER_SOFT, AMBER, |ui| {
+        ui.label(
+            RichText::new("Connection Sync Needed (DB-3001)")
+                .strong()
+                .color(AMBER_TEXT),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            egui::Label::new(RichText::new(mismatch).size(12.5).color(TEXT_SECONDARY)).wrap(),
+        );
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Paste the session invite link or #k= Security Key to reconnect immediately:")
+                .size(12.0)
+                .color(TEXT_MUTED),
+        );
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut state.psk_retry_draft)
+                    .desired_width(260.0)
+                    .hint_text("https://.../join/522-665#k=... or #k= key"),
+            );
+            let submit = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if (primary_btn(ui, "Apply Key & Reconnect", EMERALD).clicked() || submit)
+                && !state.psk_retry_draft.trim().is_empty()
+            {
+                let raw = std::mem::take(&mut state.psk_retry_draft);
+                let _ = tech_tx.send(TechCommand::RetryWithPsk(raw));
+            }
+            if secondary_btn(ui, "Switch to SAS Mode").clicked() {
+                let _ = tech_tx.send(TechCommand::RenegotiateSasOnly);
+            }
+        });
+    });
+}
+
 fn tool_toggle_btn(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let fill = if active { INDIGO } else { BG_CONTROL };
     let border = if active { SKY } else { BORDER_SUBTLE };
@@ -2620,15 +3091,368 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_egui_keys_to_expected_dom_codes() {
-        assert_eq!(egui_key_to_dom(Key::A), Some(("KeyA", "a")));
-        assert_eq!(egui_key_to_dom(Key::Z), Some(("KeyZ", "z")));
-        assert_eq!(egui_key_to_dom(Key::Num5), Some(("Digit5", "5")));
-        assert_eq!(egui_key_to_dom(Key::Enter), Some(("Enter", "Enter")));
-        assert_eq!(egui_key_to_dom(Key::Equals), Some(("Equal", "=")));
-        assert_eq!(egui_key_to_dom(Key::OpenBracket), Some(("BracketLeft", "[")));
-        assert_eq!(egui_key_to_dom(Key::ArrowLeft), Some(("ArrowLeft", "ArrowLeft")));
-        assert_eq!(egui_key_to_dom(Key::F12), Some(("F12", "F12")));
+    fn maps_winit_keys_to_expected_dom_codes() {
+        use winit::keyboard::{Key as WK, KeyCode as KC, NamedKey as NK, PhysicalKey};
+
+        assert_eq!(winit_keycode_to_dom(KC::KeyA), Some("KeyA"));
+        assert_eq!(winit_keycode_to_dom(KC::KeyZ), Some("KeyZ"));
+        assert_eq!(winit_keycode_to_dom(KC::Digit5), Some("Digit5"));
+        assert_eq!(winit_keycode_to_dom(KC::ControlLeft), Some("ControlLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::ControlRight), Some("ControlRight"));
+        assert_eq!(winit_keycode_to_dom(KC::ShiftLeft), Some("ShiftLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::AltLeft), Some("AltLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::SuperLeft), Some("MetaLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::Enter), Some("Enter"));
+        assert_eq!(winit_keycode_to_dom(KC::NumpadEnter), Some("NumpadEnter"));
+        assert_eq!(winit_keycode_to_dom(KC::Equal), Some("Equal"));
+        assert_eq!(winit_keycode_to_dom(KC::BracketLeft), Some("BracketLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::ArrowLeft), Some("ArrowLeft"));
+        assert_eq!(winit_keycode_to_dom(KC::F12), Some("F12"));
+        assert_eq!(winit_keycode_to_dom(KC::CapsLock), Some("CapsLock"));
+
+        // Numpad navigation when NumLock is OFF resolves to navigation DOM codes
+        assert_eq!(
+            resolve_winit_dom_code(PhysicalKey::Code(KC::Numpad4), &WK::Named(NK::ArrowLeft)),
+            Some("ArrowLeft")
+        );
+        assert_eq!(
+            resolve_winit_dom_code(
+                PhysicalKey::Code(KC::Numpad4),
+                &WK::Character("4".into())
+            ),
+            Some("Numpad4")
+        );
+    }
+
+    #[test]
+    fn typing_sends_single_key_event_without_duplicate_key_type() {
+        use winit::keyboard::{Key as WK, KeyCode as KC, NamedKey as NK, PhysicalKey};
+
+        let mut state = TechUiState::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        // Typing 'a' must emit exactly KeyDown("KeyA") + KeyUp("KeyA") and ZERO KeyType
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::KeyA),
+            &WK::Character("a".into()),
+            Some("a"),
+            true,
+            false,
+            false,
+            &tx,
+        );
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::KeyA),
+            &WK::Character("a".into()),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+
+        // Typing Space must emit exactly KeyDown("Space") + KeyUp("Space") and ZERO KeyType
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::Space),
+            &WK::Named(NK::Space),
+            Some(" "),
+            true,
+            false,
+            false,
+            &tx,
+        );
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::Space),
+            &WK::Named(NK::Space),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+
+        let mut sent = Vec::new();
+        while let Ok(TechCommand::SendWire(msg)) = rx.try_recv() {
+            sent.push(msg);
+        }
+        assert_eq!(sent.len(), 4);
+        assert!(matches!(&sent[0], WireMessage::KeyDown { code, key, .. } if code == "KeyA" && key == "a"));
+        assert!(matches!(&sent[1], WireMessage::KeyUp { code, key, .. } if code == "KeyA" && key == "a"));
+        assert!(matches!(&sent[2], WireMessage::KeyDown { code, key, .. } if code == "Space" && key == " "));
+        assert!(matches!(&sent[3], WireMessage::KeyUp { code, key, .. } if code == "Space" && key == " "));
+    }
+
+    #[test]
+    fn forwards_ctrl_a_ctrl_c_ctrl_v_hotkeys_with_modifiers() {
+        use winit::keyboard::{
+            Key as WK, KeyCode as KC, ModifiersState as WMods, NamedKey as NK, PhysicalKey,
+        };
+
+        let mut state = TechUiState::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        // Press Ctrl, repeat Ctrl (ignored), then tap A, C, V, then release Ctrl
+        update_tech_modifiers(&mut state, WMods::CONTROL, &tx);
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            true,
+            false,
+            false,
+            &tx,
+        );
+        // Repeated modifier hold should not spam extra KeyDown
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            true,
+            true,
+            false,
+            &tx,
+        );
+
+        for (kc, ch) in [(KC::KeyA, "a"), (KC::KeyC, "c"), (KC::KeyV, "v")] {
+            handle_remote_key_input(
+                &mut state,
+                PhysicalKey::Code(kc),
+                &WK::Character(ch.into()),
+                Some(ch),
+                true,
+                false,
+                false,
+                &tx,
+            );
+            handle_remote_key_input(
+                &mut state,
+                PhysicalKey::Code(kc),
+                &WK::Character(ch.into()),
+                None,
+                false,
+                false,
+                false,
+                &tx,
+            );
+        }
+
+        update_tech_modifiers(&mut state, WMods::empty(), &tx);
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+
+        let mut sent = Vec::new();
+        while let Ok(TechCommand::SendWire(msg)) = rx.try_recv() {
+            sent.push(msg);
+        }
+        assert_eq!(sent.len(), 8);
+        assert!(matches!(&sent[0], WireMessage::KeyDown { code, modifiers, .. } if code == "ControlLeft" && modifiers.ctrl));
+        assert!(matches!(&sent[1], WireMessage::KeyDown { code, modifiers, .. } if code == "KeyA" && modifiers.ctrl));
+        assert!(matches!(&sent[2], WireMessage::KeyUp { code, .. } if code == "KeyA"));
+        assert!(matches!(&sent[3], WireMessage::KeyDown { code, modifiers, .. } if code == "KeyC" && modifiers.ctrl));
+        assert!(matches!(&sent[4], WireMessage::KeyUp { code, .. } if code == "KeyC"));
+        assert!(matches!(&sent[5], WireMessage::KeyDown { code, modifiers, .. } if code == "KeyV" && modifiers.ctrl));
+        assert!(matches!(&sent[6], WireMessage::KeyUp { code, .. } if code == "KeyV"));
+        assert!(matches!(&sent[7], WireMessage::KeyUp { code, modifiers, .. } if code == "ControlLeft" && !modifiers.ctrl));
+    }
+
+    #[test]
+    fn preheld_modifier_syncs_cleanly_and_ignores_synthetic_and_orphan_releases() {
+        use winit::keyboard::{
+            Key as WK, KeyCode as KC, ModifiersState as WMods, NamedKey as NK, PhysicalKey,
+        };
+
+        let mut state = TechUiState::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        // Orphan KeyUp (e.g. Enter released right after submitting a local Chat TextEdit)
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::Enter),
+            &WK::Named(NK::Enter),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+        assert!(rx.try_recv().is_err());
+
+        // Focus gained while user is already holding Ctrl: synthetic press is ignored,
+        // ModifiersChanged records ctrl=true, then pressing V syncs ControlLeft before KeyV.
+        update_tech_modifiers(&mut state, WMods::CONTROL, &tx);
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            true,
+            false,
+            true,
+            &tx,
+        );
+        assert!(rx.try_recv().is_err());
+
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::KeyV),
+            &WK::Character("v".into()),
+            Some("v"),
+            true,
+            false,
+            false,
+            &tx,
+        );
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::KeyV),
+            &WK::Character("v".into()),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+        update_tech_modifiers(&mut state, WMods::empty(), &tx);
+        // Subsequent physical release of ControlLeft should not send a duplicate KeyUp
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            false,
+            false,
+            false,
+            &tx,
+        );
+
+        let mut sent = Vec::new();
+        while let Ok(TechCommand::SendWire(msg)) = rx.try_recv() {
+            sent.push(msg);
+        }
+        assert_eq!(sent.len(), 4);
+        assert!(matches!(&sent[0], WireMessage::KeyDown { code, .. } if code == "ControlLeft"));
+        assert!(matches!(&sent[1], WireMessage::KeyDown { code, modifiers, .. } if code == "KeyV" && modifiers.ctrl));
+        assert!(matches!(&sent[2], WireMessage::KeyUp { code, .. } if code == "KeyV"));
+        assert!(matches!(&sent[3], WireMessage::KeyUp { code, .. } if code == "ControlLeft"));
+    }
+
+    #[test]
+    fn release_all_tech_keys_releases_non_modifiers_before_modifiers() {
+        use winit::keyboard::{Key as WK, KeyCode as KC, NamedKey as NK, PhysicalKey};
+
+        let mut state = TechUiState::default();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::ControlLeft),
+            &WK::Named(NK::Control),
+            None,
+            true,
+            false,
+            false,
+            &tx,
+        );
+        handle_remote_key_input(
+            &mut state,
+            PhysicalKey::Code(KC::KeyC),
+            &WK::Character("c".into()),
+            Some("c"),
+            true,
+            false,
+            false,
+            &tx,
+        );
+        while rx.try_recv().is_ok() {}
+
+        release_all_tech_keys(&mut state, &tx);
+
+        let mut sent = Vec::new();
+        while let Ok(TechCommand::SendWire(msg)) = rx.try_recv() {
+            sent.push(msg);
+        }
+        assert_eq!(sent.len(), 2);
+        assert!(matches!(&sent[0], WireMessage::KeyUp { code, .. } if code == "KeyC"));
+        assert!(matches!(&sent[1], WireMessage::KeyUp { code, .. } if code == "ControlLeft"));
+        assert!(state.pressed_keys.is_empty());
+        assert!(state.pressed_physical_keys.is_empty());
+    }
+
+    #[test]
+    fn egui_stage_events_do_not_emit_duplicate_keyboard_messages() {
+        let ctx = egui::Context::default();
+        let mut state = TechUiState::default();
+        let mut tech_snap = TechState::default();
+        tech_snap.phase = TechSessionPhase::Active;
+        tech_snap.active_code = "600487".into();
+        tech_snap.join_url = "https://support.kabronkline.com/join/600487".into();
+        let canvas_buf = Arc::new(Mutex::new(TechCanvasBuffer {
+            width: 640,
+            height: 360,
+            has_keyframe: true,
+            rgba: vec![0u8; 640 * 360 * 4],
+            ..Default::default()
+        }));
+        let (tech_tx, mut tech_rx) = mpsc::unbounded_channel();
+
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1024.0, 720.0))),
+            events: vec![
+                egui::Event::Key {
+                    key: Key::A,
+                    physical_key: Some(Key::A),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("a".into()),
+                egui::Event::Key {
+                    key: Key::A,
+                    physical_key: Some(Key::A),
+                    pressed: false,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+
+        let _ = ctx.run_ui(raw_input, |ui| {
+            let _ = render_technician_viewer(
+                &mut state,
+                ui,
+                &tech_snap,
+                &canvas_buf,
+                &tech_tx,
+                &mut |_| {},
+            );
+        });
+
+        while let Ok(TechCommand::SendWire(msg)) = tech_rx.try_recv() {
+            assert!(
+                !matches!(
+                    msg,
+                    WireMessage::KeyDown { .. }
+                        | WireMessage::KeyUp { .. }
+                        | WireMessage::KeyType { .. }
+                ),
+                "egui viewer pass must not emit keyboard wire messages: {msg:?}"
+            );
+        }
     }
 
     #[test]
@@ -2747,6 +3571,42 @@ mod tests {
         let req = blit_after.expect("Expected DirectBlitRect once keyframe arrived");
         assert!(req.dst_rect_logical.width() > 200.0);
         assert!(req.dst_rect_logical.height() > 200.0);
+    }
+
+    #[test]
+    fn viewer_shows_db3001_sync_recovery_card_when_active_session_has_psk_mismatch() {
+        let ctx = egui::Context::default();
+        let mut state = TechUiState::default();
+        let mut tech_snap = TechState::default();
+        tech_snap.phase = TechSessionPhase::Active;
+        tech_snap.active_code = "522665".into();
+        tech_snap.join_url = "https://support.kabronkline.com/join/522-665".into();
+        tech_snap.e2ee_mismatch = Some(
+            "Technician link requires a security key (#k=).".into(),
+        );
+        let canvas_buf = Arc::new(Mutex::new(TechCanvasBuffer::default()));
+        let (tech_tx, _tech_rx) = mpsc::unbounded_channel();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1024.0, 720.0))),
+            ..Default::default()
+        };
+        let mut used_height = 0.0_f32;
+        for _ in 0..2 {
+            let out = ctx.run_ui(raw_input.clone(), |ui| {
+                let (_, blit) = render_technician_viewer(
+                    &mut state,
+                    ui,
+                    &tech_snap,
+                    &canvas_buf,
+                    &tech_tx,
+                    &mut |_| {},
+                );
+                assert!(blit.is_none());
+                used_height = ctx.globally_used_rect().height();
+            });
+            assert!(!out.shapes.is_empty());
+        }
+        assert!(used_height > 240.0);
     }
 
     #[test]

@@ -729,6 +729,7 @@ pub enum TechCommand {
     SendWire(WireMessage),
     SetTransportRelayOnly(bool),
     RenegotiateSasOnly,
+    RetryWithPsk(String),
     SendChat(String),
     SendLocalClipboard,
     RequestGuestClipboard,
@@ -841,6 +842,7 @@ enum TechAction {
     SendWire(WireMessage),
     SetTransportRelayOnly(bool),
     RenegotiateSasOnly,
+    RetryWithPsk(String),
     EndSession,
     DecideAiApproval {
         request_id: String,
@@ -1169,7 +1171,7 @@ async fn fetch_account_snapshot(
         }
     }
 
-    let (sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_turn, console_relay) =
+    let (console_ok, sessions, next_cursor, history_policy, devices, dev_total, dev_online, console_turn, console_relay) =
         match console_res {
             Ok(r) if r.status().is_success() => match r.json::<ConsoleSnapshotJson>().await {
                 Ok(c) => {
@@ -1178,6 +1180,7 @@ async fn fetch_account_snapshot(
                         .devices_online_count
                         .unwrap_or_else(|| c.devices.iter().filter(|d| d.online).count());
                     (
+                        true,
                         c.sessions,
                         c.sessions_next_cursor,
                         c.history_policy,
@@ -1188,9 +1191,9 @@ async fn fetch_account_snapshot(
                         c.relay_status,
                     )
                 }
-                Err(_) => (Vec::new(), None, None, Vec::new(), 0, 0, None, None),
+                Err(_) => (false, Vec::new(), None, None, Vec::new(), 0, 0, None, None),
             },
-            _ => (Vec::new(), None, None, Vec::new(), 0, 0, None, None),
+            _ => (false, Vec::new(), None, None, Vec::new(), 0, 0, None, None),
         };
 
     let grants = match grants_res {
@@ -1238,6 +1241,19 @@ async fn fetch_account_snapshot(
         st.turn_status = resolved_turn;
         st.legal = next_legal;
         st.sessions = sessions;
+        if console_ok {
+            let mut keep: HashSet<String> = st
+                .sessions
+                .iter()
+                .filter(|s| s.status != "ended")
+                .map(|s| normalize_session_code(&s.code))
+                .collect();
+            if !st.active_code.is_empty() {
+                keep.insert(normalize_session_code(&st.active_code));
+            }
+            ctx.store.prune_session_psks(&keep);
+            st.session_psks = ctx.store.get().session_psks;
+        }
         st.history_next_cursor = next_cursor;
         st.history_policy = history_policy;
         st.devices_total_count = dev_total;
@@ -1295,14 +1311,62 @@ async fn fetch_sessions_only(ctx: &Arc<TechBackendContext>, client: &reqwest::Cl
     {
         let mut st = ctx.state.lock().expect("tech state lock");
         st.sessions = data.sessions;
+        let mut keep: HashSet<String> = st
+            .sessions
+            .iter()
+            .filter(|s| s.status != "ended")
+            .map(|s| normalize_session_code(&s.code))
+            .collect();
+        if !st.active_code.is_empty() {
+            keep.insert(normalize_session_code(&st.active_code));
+        }
+        ctx.store.prune_session_psks(&keep);
+        st.session_psks = ctx.store.get().session_psks;
     }
     ctx.notify_state();
+}
+
+/// Extracts a valid Base64URL session PSK from either a raw `#k=` key or a full invite URL.
+pub fn extract_psk_from_input(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidate = if let Some((_, frag)) = trimmed.split_once("#k=") {
+        frag.split(['&', '#', ' ', '\t', '\r', '\n'])
+            .next()
+            .unwrap_or("")
+            .trim()
+    } else if let Some((_, rest)) = trimmed
+        .split_once("?k=")
+        .or_else(|| trimmed.split_once("&k="))
+    {
+        rest.split(['&', '#', ' ', '\t', '\r', '\n'])
+            .next()
+            .unwrap_or("")
+            .trim()
+    } else if let Some(rest) = trimmed.strip_prefix("k=") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    is_valid_session_psk(Some(candidate)).then(|| candidate.to_string())
 }
 
 pub fn spawn_tech_backend(
     ctx: Arc<TechBackendContext>,
     mut cmd_rx: mpsc::UnboundedReceiver<TechCommand>,
 ) {
+    {
+        let persisted_psks = ctx.store.get().session_psks;
+        if !persisted_psks.is_empty() {
+            ctx.state
+                .lock()
+                .expect("tech state lock")
+                .session_psks
+                .extend(persisted_psks);
+        }
+    }
     tokio::spawn(async move {
         let client = crate::tls::build_http_client(Duration::from_secs(15));
         let mut active_cancel: Option<watch::Sender<bool>> = None;
@@ -1678,6 +1742,7 @@ pub fn spawn_tech_backend(
                                             st.status_banner = None;
                                             st.last_created_code = Some(sess.code.clone());
                                             if let Some(ref k) = psk {
+                                                ctx.store.save_session_psk(&sess.code, k);
                                                 st.session_psks.insert(sess.code.clone(), k.clone());
                                             }
                                             st.sessions.retain(|s| s.code != summary.code);
@@ -1785,6 +1850,10 @@ pub fn spawn_tech_backend(
                                         {
                                             let mut st = ctx.state.lock().expect("tech state lock");
                                             st.busy_action = false;
+                                            if let Some(ref k) = e2ee_psk {
+                                                ctx.store.save_session_psk(&sess.code, k);
+                                                st.session_psks.insert(sess.code.clone(), k.clone());
+                                            }
                                         }
                                         let _ = ctx.cmd_tx.send(TechCommand::OpenSession {
                                             code: sess.code.clone(),
@@ -1853,12 +1922,21 @@ pub fn spawn_tech_backend(
                         .expect("tech state lock")
                         .session_psks
                         .get(&clean)
-                        .cloned();
+                        .cloned()
+                        .or_else(|| cfg.session_psks.get(&clean).cloned());
                     let effective_psk_opt = psk.or(stored_psk);
                     let valid_psk = effective_psk_opt
                         .as_deref()
                         .filter(|s| is_valid_session_psk(Some(s)))
                         .map(|s| s.trim().to_string());
+                    if let Some(ref k) = valid_psk {
+                        ctx.store.save_session_psk(&clean, k);
+                        ctx.state
+                            .lock()
+                            .expect("tech state lock")
+                            .session_psks
+                            .insert(clean.clone(), k.clone());
+                    }
                     let base = cfg.server_url.trim_end_matches('/').to_string();
                     let join_url = format!(
                         "{base}/join/{}{}",
@@ -1945,6 +2023,12 @@ pub fn spawn_tech_backend(
                     stop_viewer(&mut active_cancel, &mut active_tx, &mut active_handle).await;
                     ctx.canvas.lock().expect("tech canvas lock").clear();
                     if !code.is_empty() {
+                        ctx.store.remove_session_psk(&code);
+                        ctx.state
+                            .lock()
+                            .expect("tech state lock")
+                            .session_psks
+                            .remove(&code);
                         let cfg = ctx.store.get();
                         let base = cfg.server_url.trim_end_matches('/');
                         let _ = client
@@ -1968,8 +2052,10 @@ pub fn spawn_tech_backend(
                 TechCommand::EndSessionByCode(code) => {
                     let clean = normalize_session_code(&code);
                     if !clean.is_empty() {
+                        ctx.store.remove_session_psk(&clean);
                         {
                             let mut st = ctx.state.lock().expect("tech state lock");
+                            st.session_psks.remove(&clean);
                             if st.last_created_code.as_deref() == Some(clean.as_str()) {
                                 st.last_created_code = None;
                             }
@@ -2010,6 +2096,37 @@ pub fn spawn_tech_backend(
                 TechCommand::RenegotiateSasOnly => {
                     if let Some(tx) = &active_tx {
                         let _ = tx.send(TechAction::RenegotiateSasOnly);
+                    }
+                }
+
+                TechCommand::RetryWithPsk(raw_psk) => {
+                    if let Some(psk) = extract_psk_from_input(&raw_psk) {
+                        let active_code = ctx
+                            .state
+                            .lock()
+                            .expect("tech state lock")
+                            .active_code
+                            .clone();
+                        if !active_code.is_empty() {
+                            ctx.store.save_session_psk(&active_code, &psk);
+                            ctx.state
+                                .lock()
+                                .expect("tech state lock")
+                                .session_psks
+                                .insert(active_code, psk.clone());
+                        }
+                        if let Some(tx) = &active_tx {
+                            let _ = tx.send(TechAction::RetryWithPsk(psk));
+                        }
+                    } else {
+                        let mut st = ctx.state.lock().expect("tech state lock");
+                        st.last_notice = Some(
+                            "Invalid Security Key — paste the session invite link or #k= key."
+                                .into(),
+                        );
+                        st.last_notice_is_warning = true;
+                        drop(st);
+                        ctx.notify_state();
                     }
                 }
 
@@ -3330,6 +3447,7 @@ async fn run_tech_session(
         ctx.notify_state();
 
         let mut seen_peer_hellos: HashSet<String> = HashSet::new();
+        let mut last_guest_hello: Option<crate::protocol::E2eeHelloMessage> = None;
         let mut consecutive_decrypt_failures: u32 = 0;
         let mut auto_resync_attempted = false;
         let mut ping_sent_at: Option<Instant> = None;
@@ -3547,6 +3665,7 @@ async fn run_tech_session(
                                 h.shutdown();
                             }
                             effective_psk = None;
+                            ctx.store.remove_session_psk(&code);
                             epoch += 1;
                             e2ee = E2eePeerSession::new(&code, "technician", None, epoch);
                             seen_peer_hellos.clear();
@@ -3554,6 +3673,7 @@ async fn run_tech_session(
                             auto_resync_attempted = false;
                             {
                                 let mut st = ctx.state.lock().expect("tech state lock");
+                                st.session_psks.remove(&code);
                                 st.active_psk = None;
                                 st.e2ee_mismatch = None;
                                 st.e2ee_verified = None;
@@ -3569,6 +3689,82 @@ async fn run_tech_session(
                             let h = e2ee.create_hello();
                             if let Ok(j) = serde_json::to_string(&WireMessage::E2eeHello(h)) {
                                 let _ = raw_out_tx.send(j);
+                            }
+                        }
+                        TechAction::RetryWithPsk(psk) => {
+                            if let Some(h) = p2p_handle.take() {
+                                h.shutdown();
+                            }
+                            effective_psk = Some(psk.clone());
+                            epoch += 1;
+                            e2ee = E2eePeerSession::new(&code, "technician", Some(&psk), epoch);
+                            seen_peer_hellos.clear();
+                            consecutive_decrypt_failures = 0;
+                            auto_resync_attempted = false;
+                            {
+                                let mut st = ctx.state.lock().expect("tech state lock");
+                                st.active_psk = Some(psk.clone());
+                                st.e2ee_mismatch = None;
+                                st.e2ee_verified = None;
+                                st.e2ee_confirmed = false;
+                                st.active_error = None;
+                                st.last_notice = Some("Applying Security Key (#k=) & reconnecting...".into());
+                                st.last_notice_is_warning = false;
+                                st.join_url = format!(
+                                    "{}/join/{}#k={}",
+                                    server_url.trim_end_matches('/'),
+                                    format_session_code(&code),
+                                    psk
+                                );
+                            }
+                            ctx.notify_state();
+                            let h = e2ee.create_hello();
+                            let completed_cached = if let Some(ref guest_hello) = last_guest_hello {
+                                if guest_hello.has_psk {
+                                    match e2ee.complete_handshake(guest_hello) {
+                                        Ok(verified) => {
+                                            let key = format!(
+                                                "{}:{}:{}:{}",
+                                                guest_hello.epoch,
+                                                guest_hello.nonce,
+                                                guest_hello.public_key,
+                                                u8::from(guest_hello.has_psk)
+                                            );
+                                            seen_peer_hellos.insert(key);
+                                            if let Some(reply_hello) = verified.reply_hello.clone() {
+                                                if let Ok(j) = serde_json::to_string(
+                                                    &WireMessage::E2eeHello(reply_hello),
+                                                ) {
+                                                    if ws_tx.send(Message::Text(j.into())).await.is_err() {
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            {
+                                                let mut st = ctx.state.lock().expect("tech state lock");
+                                                st.e2ee_verified = Some(verified);
+                                                st.e2ee_mismatch = None;
+                                                st.active_error = None;
+                                            }
+                                            ctx.notify_state();
+                                            let _ = e2ee_out_tx.send(WireMessage::E2eeReady {
+                                                role: "technician".into(),
+                                                ts: now_ms(),
+                                            });
+                                            true
+                                        }
+                                        Err(_) => false,
+                                    }
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if !completed_cached {
+                                if let Ok(j) = serde_json::to_string(&WireMessage::E2eeHello(h)) {
+                                    let _ = raw_out_tx.send(j);
+                                }
                             }
                         }
                         TechAction::EndSession => {
@@ -3717,6 +3913,7 @@ async fn run_tech_session(
                                     h.shutdown();
                                 }
                                 seen_peer_hellos.clear();
+                                last_guest_hello = None;
                                 consecutive_decrypt_failures = 0;
                                 auto_resync_attempted = false;
                                 epoch += 1;
@@ -3780,6 +3977,7 @@ async fn run_tech_session(
                             if peer_hello.role != "guest" {
                                 continue;
                             }
+                            last_guest_hello = Some(peer_hello.clone());
                             let key = format!(
                                 "{}:{}:{}:{}",
                                 peer_hello.epoch,
@@ -3800,9 +3998,13 @@ async fn run_tech_session(
                             };
                             match handshake_res {
                                 Ok(verified) => {
+                                    // Send reply_hello directly onto ws_tx before queuing E2eeReady
+                                    // so the Guest always receives ML-KEM ciphertext before encrypted frames.
                                     if let Some(reply_hello) = verified.reply_hello.clone() {
                                         if let Ok(j) = serde_json::to_string(&WireMessage::E2eeHello(reply_hello)) {
-                                            let _ = raw_out_tx.send(j);
+                                            if ws_tx.send(Message::Text(j.into())).await.is_err() {
+                                                break;
+                                            }
                                         }
                                     }
                                     consecutive_decrypt_failures = 0;
@@ -3969,6 +4171,12 @@ fn handle_tech_decrypted_msg(
             if !forced_relay {
                 let _ = e2ee_out_tx.send(WireMessage::RtcConfig {
                     ice_servers: ice_servers.to_vec(),
+                });
+            }
+            if !ctx.canvas.lock().expect("tech canvas lock").has_keyframe {
+                *last_keyframe_req = Instant::now();
+                let _ = e2ee_out_tx.send(WireMessage::SpecialAction {
+                    action: "refresh_screen".into(),
                 });
             }
         }
@@ -4679,5 +4887,22 @@ mod tests {
             }
             other => panic!("unexpected wire variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn extracts_psk_from_raw_key_or_invite_link() {
+        let psk = generate_session_psk();
+        assert_eq!(extract_psk_from_input(&psk).as_deref(), Some(psk.as_str()));
+        assert_eq!(
+            extract_psk_from_input(&format!("https://support.kabronkline.com/join/522-665#k={psk}"))
+                .as_deref(),
+            Some(psk.as_str())
+        );
+        assert_eq!(
+            extract_psk_from_input(&format!("deskbridge://join/522665?k={psk}&foo=1")).as_deref(),
+            Some(psk.as_str())
+        );
+        assert_eq!(extract_psk_from_input("short-bad"), None);
+        assert_eq!(extract_psk_from_input("   "), None);
     }
 }

@@ -154,7 +154,7 @@ pub struct AnnotationStroke {
     pub display_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModifiersState {
     #[serde(default)]
